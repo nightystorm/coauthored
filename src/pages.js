@@ -400,7 +400,7 @@ export function privacyPage(contact) {
   <p>Your card page is public, so anyone with the link can see it. You can delete it yourself with "Delete my card" on your card page, from the browser you counted with. That removes the card and everything counted for it.${contact ? ` If you can't, email <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will delete it.` : ''}</p>
   <p>Your card is only listed on the public leaderboard if you put it there from your card page, and you can take it off at any time.</p>
   <p>We count visits to each page and which site sent the visitor, per day. That count uses no cookies and stores no IP address or anything else that identifies you.</p>
-  <p>This site shows ads served by Google. Google may use cookies to show ads based on your visits to this and other sites. You can manage this in <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google Ad Settings</a>.</p>
+  ${ADSENSE ? '<p>This site shows ads served by Google. Google may use cookies to show ads based on your visits to this and other sites. You can manage this in <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google Ad Settings</a>.</p>' : '<p>This site shows no ads and sets no tracking cookies.</p>'}
   <p>Code Wrapped is not affiliated with Anthropic or GitHub.</p>
 </section>`;
 }
