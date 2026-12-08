@@ -26,6 +26,7 @@ export const TOOLS = [
   { id: 'kiro', name: 'Kiro', color: '#9d7cd8', match: /kiro-agent|@kiro\.dev/i },
   { id: 'augment', name: 'Augment', color: '#7dcfff', match: /@augmentcode\.com/i },
   { id: 'zed', name: 'Zed Agent', color: '#a9b1d6', match: /agent@zed\.dev/i },
+  { id: 'kilo', name: 'Kilo Code', color: '#e6e36b', match: /kiloconnect\[bot\]|^kilo\s*code\b|@kilocode\.ai/i },
 ];
 
 const TRAILER = /^co-authored-by:\s*(.+)$/gim;
