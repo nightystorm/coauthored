@@ -75,6 +75,10 @@ code, .mono { font-family: var(--mono); font-size: 0.88em; }
 .admin .hid { opacity: .45; }
 .scroll { overflow-x: auto; }
 .listed button.link { color: var(--add); }
+.modes { display: flex; gap: 8px; flex-wrap: wrap; }
+.modes .btn { padding: 10px 14px; font-size: 14px; }
+.modes .btn.on { border-color: var(--add); color: var(--add); }
+.field select { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 15px var(--display); }
 .card-img { width: 100%; max-width: 100%; aspect-ratio: 1200 / 630; height: auto; border-radius: 14px; border: 1px solid var(--line); display: block; background: var(--panel); }
 figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 figcaption { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -220,12 +224,12 @@ ${ad('ADSENSE_SLOT_HOME')}
 </section>`;
 }
 
-export function countingPage({ id, login }) {
+export function countingPage({ id, login, year }) {
   return `
 <section class="progress" aria-live="polite">
   <h2>Counting commits for @${esc(login)}</h2>
   <div class="bar"><i id="bar"></i></div>
-  <p class="log" id="log">Searching your ${new Date().getUTCFullYear()} commits…</p>
+  <p class="log" id="log">Searching your ${year} commits…</p>
   <p class="fine">Most accounts take under 30 seconds. Very active ones can take a couple of minutes because GitHub limits searches to 30 a minute.</p>
 </section>
 <script>
@@ -238,6 +242,7 @@ export function countingPage({ id, login }) {
       var p = j.progress || {};
       if (p.phase === 'search') { log.textContent = 'Found ' + (p.found || 0) + ' AI co-authored commits so far…'; bar.style.width = '30%'; }
       if (p.phase === 'gitlab') { log.textContent = p.total ? 'Reading GitLab project ' + (p.done + 1) + ' of ' + p.total + ', ' + (p.found || 0) + ' AI commits so far…' : 'Finding your GitLab projects…'; bar.style.width = (10 + 80 * (p.total ? p.done / p.total : 0)) + '%'; }
+      if (p.phase === 'branches') { log.textContent = 'Checking unmerged branches: ' + p.done + ' of ' + p.total + ' repos done, ' + (p.found || 0) + ' AI commits so far…'; bar.style.width = (30 + 30 * p.done / Math.max(p.total, 1)) + '%'; }
       if (p.phase === 'card') { log.textContent = 'Drawing your card…'; bar.style.width = '95%'; }
       if (p.phase === 'cleanup') { log.textContent = 'Removing our access from your GitHub…'; bar.style.width = '100%'; }
       if (p.phase === 'stats') { log.textContent = 'Adding up lines: ' + p.done + ' of ' + p.total + ' commits'; bar.style.width = (30 + 70 * p.done / Math.max(p.total, 1)) + '%'; }
@@ -255,8 +260,7 @@ export function sourcesText(card) {
   const parts = [];
   if (list.some((s) => s.kind === 'github')) parts.push(card.includesPrivate ? 'GitHub, private repos included' : 'GitHub, public repos');
   if (list.some((s) => s.kind === 'gitlab')) parts.push('GitLab');
-  const pasted = list.filter((s) => s.kind === 'paste').length;
-  if (pasted) parts.push(`${pasted} pasted ${pasted === 1 ? 'repo' : 'repos'}`);
+  if (list.some((s) => s.kind === 'paste')) parts.push('repos added from git log');
   return parts.join(' + ');
 }
 
@@ -264,9 +268,10 @@ function ownerPanel(card) {
   const extra = (card.sources || []).filter((s) => s.kind !== 'github');
   return `<section class="owner">
   <div class="owner-head"><h2>Add more to your card</h2><span class="fine">Only you see this.</span></div>
-  <p class="fine">Count work that isn't on GitHub: company GitLab, Bitbucket, or any repo on your computer. Commits found in two places are counted once.</p>
+  <p class="fine">Count work we can't reach from GitHub: company organisations, GitLab servers, Bitbucket, or any repo on your computer. One command reads every repo in a folder. Commits found in two places are counted once.</p>
+  <p class="fine">Missing commits? GitHub only links a commit to you if its email is on your account. If you also commit with a work email, add it in <a href="https://github.com/settings/emails" target="_blank" rel="noopener">GitHub email settings</a>, then count again.</p>
   <div class="actions">
-    <a class="btn primary" href="/add/paste?card=${encodeURIComponent(card.login)}">+ Add a repo from git log</a>
+    <a class="btn primary" href="/add/paste?card=${encodeURIComponent(card.login)}">+ Add repos from git log</a>
     ${GITLAB_ON && !(card.sources || []).some((s) => s.kind === 'gitlab') ? `<a class="btn" href="/login/gitlab?add=1&amp;card=${encodeURIComponent(card.login)}">+ Add GitLab</a>` : ''}
     ${(card.sources || [{ kind: 'github' }]).some((s) => s.kind === 'github') ? `<a class="btn" href="${card.includesPrivate ? '/private' : '/login'}">Count GitHub again</a>` : ''}
   </div>
@@ -416,11 +421,13 @@ export function privatePage({ repoUrl }) {
   <ul>
     <li><i>✓</i><div><b>Read-only access to code and metadata</b><span>GitHub has no narrower permission for reading commits. We only read each commit's message and its line count.</span></div></li>
     <li><i>✓</i><div><b>All repositories, or only the ones you pick</b><span>Choose "Only select repositories" if you want to count some and leave others out.</span></div></li>
+    <li><i>✓</i><div><b>Your account, or a company organisation</b><span>GitHub asks where to install. Pick your own account. Installing on a company organisation needs an owner's approval, so you'll usually only see "request sent". For company repos, count your account first, then add them from git log on your card page: one command covers a whole folder.</span></div></li>
     <li><i class="no">×</i><div><b>No write access</b><span>The app cannot push, edit, delete or open anything in your repos.</span></div></li>
   </ul>
   <h3>What happens after</h3>
   <ul>
     <li><i>−</i><div><b>We remove ourselves</b><span>The moment your card is ready, we uninstall the app from your account and drop the sign-in. You can check under GitHub Settings, Applications.</span></div></li>
+    <li><i>−</i><div><b>Unmerged work counts too</b><span>For the repos you choose, we also check every branch, not just the main one.</span></div></li>
     <li><i>−</i><div><b>Only totals are kept</b><span>Commit count, lines added and deleted, lines per month. No code, no commit messages, no private repo names.</span></div></li>
   </ul>
 </section>
@@ -434,32 +441,62 @@ ${repoUrl ? `<p class="fine">Code Wrapped is open source, so you can check every
 export function pastePage({ card, year }) {
   return `
 <section class="hero">
-  <h1>Add a repo from git log</h1>
-  <p class="lede">For work GitHub can't see: company GitLab, Bitbucket, or any repo on your computer. It gets added to <a href="/u/${esc(card.login)}">your card</a>.</p>
+  <h1>Add your repos from git log</h1>
+  <p class="lede">For work GitHub can't see: company GitHub organisations, GitLab servers, Bitbucket, Azure DevOps, or any repo on your computer. It gets added to <a href="/u/${esc(card.login)}">your card</a>.</p>
 </section>
 <section class="paste">
-  <h2>1. Run this inside the repo</h2>
-  <p class="fine">In Terminal on Mac or Linux, Git Bash or PowerShell on Windows. It's plain git and only reads your history.</p>
+  <h2>1. Run one command</h2>
+  <div class="modes" role="tablist">
+    <button class="btn on" type="button" data-mode="folder">All repos in a folder</button>
+    <button class="btn" type="button" data-mode="one">One repo</button>
+  </div>
+  <div id="folder-help">
+    <p class="fine">Open a terminal in the folder that holds your repos (for example <code>~/code</code>). The command finds every git repo inside it, up to 4 levels deep, and copies the result for you. It's plain git and only reads your history.</p>
+    <label class="field"><span>Your computer</span>
+      <select id="os"><option value="mac">Mac (Terminal)</option><option value="powershell">Windows (PowerShell)</option><option value="gitbash">Windows (Git Bash)</option><option value="linux">Linux</option></select></label>
+    <p class="fine" id="os-note"></p>
+  </div>
+  <p class="fine" id="one-help" hidden>Run it inside the repo, in Terminal on Mac or Linux, Git Bash or PowerShell on Windows. It's plain git and only reads your history. Copy what it prints.</p>
   <pre class="cmd" id="cmd"></pre>
   <div class="actions"><button class="btn" type="button" id="copycmd">Copy command</button></div>
 
   <h2>2. Paste the output here</h2>
   <p class="fine">Your paste is read in this browser and never sent. Only the totals per commit leave your computer: commit id, date, lines added and deleted, and which AI tool. No code, file names or messages.</p>
-  <label class="field"><span>Repo name, just for you to recognise it (never shown on your card)</span>
-    <input id="reponame" maxlength="60" placeholder="e.g. work-api" autocomplete="off"></label>
+  <label class="field"><span>A name for this, just for you to recognise it (never shown on your card)</span>
+    <input id="reponame" maxlength="60" placeholder="e.g. work laptop" autocomplete="off"></label>
   <textarea id="log" rows="10" spellcheck="false" placeholder="@@@3f9c2...|${year}-03-14T10:22:01+01:00|Claude &lt;noreply@anthropic.com&gt;"></textarea>
   <p class="log-summary" id="summary" aria-live="polite"></p>
   <div class="actions">
     <button class="btn primary" type="button" id="add" disabled>Add to my card</button>
     <a class="btn" href="/u/${esc(card.login)}">Cancel</a>
   </div>
-  <p class="fine">Adding the same repo name again replaces it. Commits already counted from GitHub are not counted twice.</p>
+  <p class="fine">Adding the same name again replaces it, so you can run the command again later. Commits already counted from GitHub or GitLab are not counted twice. Folder paths and repo names stay in this browser.</p>
+  <p class="fine">Commits are matched to you by the email in each repo's git settings. Committed with another email too? Run it again in that repo after <code>git config user.email other@example.com</code>, or use the one-repo command with that email.</p>
 </section>
 <script type="module">
-import { parsePastedLog, pasteCommand } from '/js/paste.js?v=${encodeURIComponent(process.env.RAILWAY_GIT_COMMIT_SHA || String(BOOT))}';
+import { parsePastedLog, pasteCommand, folderCommands } from '/js/paste.js?v=${encodeURIComponent(process.env.RAILWAY_GIT_COMMIT_SHA || String(BOOT))}';
 const year = ${Number(year)};
 const $ = (id) => document.getElementById(id);
-$('cmd').textContent = pasteCommand(year);
+const folder = folderCommands(year);
+const notes = {
+  mac: 'The result is copied to your clipboard. Paste it below.',
+  powershell: 'The result is copied to your clipboard. Paste it below.',
+  gitbash: 'The result is copied to your clipboard. Paste it below.',
+  linux: 'The result is saved to codewrapped.txt in that folder. Open it, copy everything and paste it below.',
+};
+let mode = 'folder';
+$('os').value = /Win/.test(navigator.platform) ? 'powershell' : /Linux/.test(navigator.platform) ? 'linux' : 'mac';
+function showCmd() {
+  $('cmd').textContent = mode === 'one' ? pasteCommand(year) : folder[$('os').value];
+  $('os-note').textContent = notes[$('os').value];
+  $('folder-help').hidden = mode !== 'folder';
+  $('one-help').hidden = mode !== 'one';
+  $('copycmd').textContent = 'Copy command';
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+}
+document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { mode = b.dataset.mode; showCmd(); }));
+$('os').addEventListener('change', showCmd);
+showCmd();
 $('copycmd').addEventListener('click', () => {
   navigator.clipboard.writeText($('cmd').textContent).then(() => { $('copycmd').textContent = 'Copied'; }, () => {});
 });
@@ -470,7 +507,7 @@ function update() {
   const lines = ai.reduce((s, c) => s + c.additions, 0);
   if (!$('log').value.trim()) { $('summary').textContent = ''; }
   else if (!parsed.totalCommits) { $('summary').textContent = 'No ${year} commits found yet. Paste the whole output of the command.'; }
-  else { $('summary').textContent = 'Found ' + parsed.totalCommits.toLocaleString('en-US') + ' commits in ' + year + ', ' + ai.length.toLocaleString('en-US') + ' with an AI tool, +' + lines.toLocaleString('en-US') + ' lines.'; }
+  else { $('summary').textContent = (parsed.repos > 1 ? parsed.repos + ' repos, ' : '') + parsed.totalCommits.toLocaleString('en-US') + ' commits in ' + year + ', ' + ai.length.toLocaleString('en-US') + ' with an AI tool, +' + lines.toLocaleString('en-US') + ' lines.'; }
   $('add').disabled = !(parsed.totalCommits && $('reponame').value.trim());
 }
 $('log').addEventListener('input', update);

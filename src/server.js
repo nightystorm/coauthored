@@ -325,7 +325,7 @@ async function mergeCards(fromIds, to, year) {
 async function runJob(job, token, user, installationId, glCards = []) {
   try {
     const year = thisYear();
-    const { source, unknownTags } = await countGitHub({ token, login: user.login, year, onProgress: (p) => (job.progress = p) });
+    const { source, unknownTags } = await countGitHub({ token, login: user.login, year, installationId, onProgress: (p) => (job.progress = p) });
     for (const tag of unknownTags) unknownTagCounts.set(tag, (unknownTagCounts.get(tag) || 0) + 1);
     source.includesPrivate = Boolean(installationId);
     source.updatedAt = new Date().toISOString();
@@ -514,7 +514,7 @@ const wantedCard = (req) => String(req.query.card || req.body?.card || '') || nu
 app.get('/add/paste', async (req, res) => {
   const card = await ownedCard(req, thisYear(), wantedCard(req));
   if (!card) return res.redirect('/?error=owner');
-  res.send(layout({ title: 'Add a repo · Code Wrapped', baseUrl: BASE_URL, body: pastePage({ card, year: thisYear() }) }));
+  res.send(layout({ title: 'Add repos · Code Wrapped', baseUrl: BASE_URL, body: pastePage({ card, year: thisYear() }) }));
 });
 
 app.post('/api/sources/paste', express.json({ limit: '3mb' }), async (req, res) => {
@@ -530,7 +530,7 @@ app.post('/api/sources/paste', express.json({ limit: '3mb' }), async (req, res) 
     const key = `paste:${name.toLowerCase()}`;
     await store.putSource(card.login, year, {
       key, kind: 'paste', label: name, verified: false, totalCommits,
-      commits: commits.map((c) => ({ ...c, repoKey: key, repo: null, private: true })),
+      commits: commits.map(({ repo, ...c }) => ({ ...c, repoKey: repo == null ? key : `${key}#${repo}`, repo: null, private: true })),
       updatedAt: new Date().toISOString(),
     });
     const updated = await rebuildCard(card.login, year);
@@ -694,7 +694,7 @@ async function revokeSignIn(token) {
 app.get('/counting/:id', (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job) return res.redirect('/');
-  res.send(layout({ title: 'Counting · Code Wrapped', baseUrl: BASE_URL, body: countingPage({ id: req.params.id, login: job.display || job.login }) }));
+  res.send(layout({ title: 'Counting · Code Wrapped', baseUrl: BASE_URL, body: countingPage({ id: req.params.id, login: job.display || job.login, year: thisYear() }) }));
 });
 
 app.get('/api/jobs/:id', (req, res) => {

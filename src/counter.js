@@ -76,14 +76,102 @@ async function searchRange(token, login, from, to, found, onProgress) {
 
 const STATS_QUERY = `query($ids:[ID!]!){ nodes(ids:$ids){ ... on Commit { oid additions deletions } } }`;
 
+// Commit search only covers each repo's default branch. For a private count
+// we can read the repos the user chose, so walk every branch of each and
+// pick up AI commits that aren't merged yet. Returns how many of the user's
+// commits this year live only on other branches.
+const MAX_REPOS = 100;
+const MAX_BRANCHES = 60;
+const MAX_PAGES = 10;
+// GitHub allows a signed-in user 5,000 requests an hour; leave plenty spare.
+const MAX_REQUESTS = 1500;
+async function scanBranches({ token, installationId, login, from, to, found, onProgress }) {
+  const repos = [];
+  for (let page = 1; page <= 10 && repos.length < MAX_REPOS; page++) {
+    const r = await gh(token, `/user/installations/${installationId}/repositories?per_page=100&page=${page}`);
+    repos.push(...r.repositories);
+    if (r.repositories.length < 100) break;
+  }
+  // Recently pushed repos first; skip ones with no push this year.
+  const active = repos
+    .filter((r) => !r.pushed_at || Date.parse(r.pushed_at) >= from)
+    .sort((a, b) => Date.parse(b.pushed_at || 0) - Date.parse(a.pushed_at || 0))
+    .slice(0, MAX_REPOS);
+  const onDefault = new Set();
+  const elsewhere = new Set();
+  const since = new Date(from).toISOString();
+  const until = new Date(to + day).toISOString();
+  let budget = MAX_REQUESTS;
+  const get = (url) => {
+    if (budget-- <= 0) throw new Error('budget');
+    return gh(token, url);
+  };
+  let done = 0;
+  const scanRepo = async (repo) => {
+    let branches = [];
+    try {
+      for (let page = 1; page <= 3; page++) {
+        const b = await get(`/repos/${repo.full_name}/branches?per_page=100&page=${page}`);
+        branches.push(...b);
+        if (b.length < 100) break;
+      }
+    } catch {
+      return; // empty repo, no access or out of budget: nothing to add
+    }
+    // Default branch first, so its commits are known before the others.
+    branches.sort((a, b) => (b.name === repo.default_branch) - (a.name === repo.default_branch));
+    for (const br of branches.slice(0, MAX_BRANCHES)) {
+      const isDefault = br.name === repo.default_branch;
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        let list;
+        try {
+          list = await get(`/repos/${repo.full_name}/commits?sha=${encodeURIComponent(br.name)}&author=${encodeURIComponent(login)}&since=${since}&until=${until}&per_page=100&page=${page}`);
+        } catch {
+          break;
+        }
+        for (const c of list) {
+          if ((c.parents || []).length > 1) continue; // merge commit
+          if (isDefault) onDefault.add(c.sha);
+          else if (!onDefault.has(c.sha)) elsewhere.add(c.sha);
+          if (found.has(c.sha)) continue;
+          const tools = toolsInMessage(c.commit.message);
+          for (const tag of unknownAiTags(c.commit.message)) found.unknown.add(tag);
+          if (tools.length) found.set(c.sha, { ...c, tools, repository: { full_name: repo.full_name, private: repo.private } });
+        }
+        if (list.length < 100) break;
+      }
+    }
+  };
+  // Four repos at a time; each repo's default branch is still read first.
+  const queue = [...active];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (queue.length) {
+      await scanRepo(queue.shift());
+      done += 1;
+      onProgress?.({ phase: 'branches', done, total: active.length, found: found.size });
+    }
+  }));
+  for (const sha of onDefault) elsewhere.delete(sha);
+  return elsewhere.size;
+}
+
 // Finds this year's AI co-authored commits on GitHub and returns them as a
 // source for aggregate.js, plus the user's total commit count.
-export async function countGitHub({ token, login, year, onProgress }) {
+export async function countGitHub({ token, login, year, onProgress, installationId }) {
   const from = Date.UTC(year, 0, 1);
   const to = Math.min(Date.UTC(year, 11, 31), Date.now());
   const found = new Map();
   found.unknown = new Set();
   await searchRange(token, login, from, to, found, onProgress);
+  // Unmerged work, only when the user let us read their repos.
+  let branchOnly = 0;
+  if (installationId) {
+    try {
+      branchOnly = await scanBranches({ token, installationId, login, from, to, found, onProgress });
+    } catch (e) {
+      console.error('branch scan failed', login, e.message);
+    }
+  }
 
   const items = [...found.values()];
   const stats = new Map();
@@ -99,7 +187,7 @@ export async function countGitHub({ token, login, year, onProgress }) {
 
   // All commits this year, AI or not, so we can say what share AI co-wrote.
   const allQ = `author:${login} merge:false author-date:${iso(from)}..${iso(to)}`;
-  const totalCommits = (await gh(token, `/search/commits?q=${encodeURIComponent(allQ)}&per_page=1`)).total_count;
+  const totalCommits = (await gh(token, `/search/commits?q=${encodeURIComponent(allQ)}&per_page=1`)).total_count + branchOnly;
 
   const commits = items.map((it) => {
     const s = stats.get(it.sha) || { additions: 0, deletions: 0 };
