@@ -62,6 +62,19 @@ code, .mono { font-family: var(--mono); font-size: 0.88em; }
 .btn:focus-visible { outline: 2px solid var(--add); outline-offset: 3px; }
 .btn svg { width: 18px; height: 18px; fill: currentColor; flex: none; }
 .fine { font-size: 14px; color: var(--muted); }
+.compare { display: flex; flex-direction: column; gap: 8px; }
+.compare .row { display: flex; gap: 10px; flex-wrap: wrap; }
+.compare input { flex: 1; min-width: 200px; padding: 14px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: 16px var(--mono); }
+.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.vs > div { border: 1px solid var(--line); border-radius: 14px; padding: 18px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vs .win { border-color: var(--add); }
+.vs b.big { font: 800 clamp(26px, 6vw, 44px) var(--display); color: var(--add); letter-spacing: -1px; overflow-wrap: anywhere; }
+.admin { width: 100%; border-collapse: collapse; font: 13px var(--mono); }
+.admin th, .admin td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.admin td form { display: inline; }
+.admin .hid { opacity: .45; }
+.scroll { overflow-x: auto; }
+.listed button.link { color: var(--add); }
 .card-img { width: 100%; max-width: 100%; aspect-ratio: 1200 / 630; height: auto; border-radius: 14px; border: 1px solid var(--line); display: block; background: var(--panel); }
 figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
 figcaption { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -187,7 +200,7 @@ ${error ? `<div class="notice err">${esc(ERRORS[error] || 'Something went wrong.
     ${GITLAB_ON ? '<a class="btn" href="/login/gitlab">Count my GitLab</a>' : ''}
   </div>
   <p class="fine">Read-only access, removed the moment your card is ready. We show you exactly what GitHub will ask before you go there.</p>
-  ${totals.users > 0 ? `<p class="totals"><b>${fmt(totals.users)}</b> developers have counted <b>+${fmt(totals.lines)}</b> lines so far</p>` : ''}
+  ${totals.users > 0 ? `<p class="totals"><b>${fmt(totals.users)}</b> ${totals.users === 1 ? 'developer has' : 'developers have'} counted <b>+${fmt(totals.lines)}</b> lines so far · <a href="/top">leaderboard</a></p>` : ''}
 </section>
 <figure>
   <img class="card-img" src="/card/example.png" alt="Example card showing +118,240 lines of code shipped with AI, split between Claude, Cursor, OpenAI Codex and Kimi" width="1200" height="630">
@@ -259,6 +272,11 @@ function ownerPanel(card) {
   </div>
   ${extra.length ? `<ul class="sources">${extra.map((s) => `<li><span><b>${esc(s.label)}</b> <span class="fine">${s.kind === 'paste' ? 'pasted' : s.kind === 'gitlab' ? 'gitlab.com' : esc(s.kind)}, ${fmt(s.commits)} AI ${s.commits === 1 ? 'commit' : 'commits'}</span></span>
     <form method="post" action="/api/sources/remove"><input type="hidden" name="card" value="${esc(card.login)}"><input type="hidden" name="key" value="${esc(s.key)}"><button class="link" type="submit">Remove</button></form></li>`).join('')}</ul>` : ''}
+  <form method="post" action="/api/card/listed" class="fine listed">
+    <input type="hidden" name="card" value="${esc(card.login)}"><input type="hidden" name="listed" value="${card.listed ? '0' : '1'}">
+    ${card.listed ? 'Your card is on the <a href="/top">leaderboard</a>.' : 'Your card is not on the public <a href="/top">leaderboard</a>.'}
+    <button class="link" type="submit">${card.listed ? 'Take it off' : 'Put it on'}</button>
+  </form>
   <p class="fine"><a href="/delete?card=${encodeURIComponent(card.login)}">Delete my card</a></p>
 </section>`;
 }
@@ -335,6 +353,10 @@ ${card.repoList.some((r) => r.group === 'private' || r.group === 'self') ? '<p c
   <button class="btn" id="native" type="button" hidden>Share…</button>
 </div>
 <p class="fine">On LinkedIn and WhatsApp the card appears as the link preview. Counted ${new Date(card.updatedAt).toUTCString().slice(5, 16)}. <a href="${card.includesPrivate ? '/private' : '/login'}">Count again</a></p>
+<form class="compare" onsubmit="var f=this.friend.value.trim().split('/u/').pop().split(/[?#]/)[0].replace('@','');if(f){location.href='/vs/${esc(encodeURIComponent(card.login))}/'+encodeURIComponent(f);}return false;">
+  <label class="fine" for="friend">Compare with a friend who has a card</label>
+  <div class="row"><input id="friend" name="friend" placeholder="their username or card link" autocomplete="off"><button class="btn" type="submit">Compare</button></div>
+</form>
 ${ad('ADSENSE_SLOT_SHARE')}
 <section class="hero">
   <h2>Count yours</h2>
@@ -376,6 +398,8 @@ export function privacyPage(contact) {
   <p>When you add a repo by pasting a git log, your paste is read in your browser. Only each AI commit's id, date, line counts and tool are sent to us.</p>
   <p>For private repos, you install our GitHub App with read-only access to the repositories you choose. It cannot change anything. As soon as the count finishes we uninstall the app from your account and revoke the sign-in, so nothing stays connected. We never keep your access token.</p>
   <p>Your card page is public, so anyone with the link can see it. You can delete it yourself with "Delete my card" on your card page, from the browser you counted with. That removes the card and everything counted for it.${contact ? ` If you can't, email <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will delete it.` : ''}</p>
+  <p>Your card is only listed on the public leaderboard if you put it there from your card page, and you can take it off at any time.</p>
+  <p>We count visits to each page and which site sent the visitor, per day. That count uses no cookies and stores no IP address or anything else that identifies you.</p>
   <p>This site shows ads served by Google. Google may use cookies to show ads based on your visits to this and other sites. You can manage this in <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google Ad Settings</a>.</p>
   <p>Code Wrapped is not affiliated with Anthropic or GitHub.</p>
 </section>`;
@@ -466,4 +490,76 @@ $('add').addEventListener('click', async () => {
   }
 });
 </script>`;
+}
+
+// Public leaderboard: only cards whose owner opted in.
+export function leaderboardPage({ cards, year }) {
+  const v = (c) => c.verifiedAdditions ?? c.additions;
+  return `
+<section class="hero">
+  <h1>Top AI shippers of ${year}</h1>
+  <p class="lede">Lines shipped with AI tools, checked from GitHub and GitLab. Only people who chose to be listed appear here.</p>
+</section>
+${cards.length ? `<table class="tools">
+  <thead><tr><th>#</th><th>Developer</th><th>Lines added</th><th>Main tool</th></tr></thead>
+  <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td><a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
+</table>` : '<p class="fine">Nobody is listed yet. Count your commits, then put your card on the leaderboard from your card page.</p>'}
+<p class="fine">Pasted repos are left out of the ranking, since we can't check them.</p>
+<div class="actions"><a class="btn primary" href="/private">${GH_ICON} Count my commits</a></div>`;
+}
+
+export function comparePage({ a, b, year }) {
+  const side = (c, other) => {
+    const share = c.totalCommits ? `${Math.max(1, Math.round((c.commits / c.totalCommits) * 100))}% of commits with AI` : '';
+    return `<div class="${c.additions >= other.additions ? 'win' : ''}">
+    <a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}" class="mono">@${esc(c.handle || c.login)}</a>
+    <b class="big">+${fmt(c.additions)}</b>
+    <span class="fine">lines with ${esc(headlineTool(c))}</span>
+    <span class="fine">${fmt(c.commits)} AI commits · ${fmt(c.repos)} ${c.repos === 1 ? 'repo' : 'repos'}</span>
+    ${share ? `<span class="fine">${share}</span>` : ''}
+    ${c.longestStreak ? `<span class="fine">longest streak ${c.longestStreak} ${c.longestStreak === 1 ? 'day' : 'days'}</span>` : ''}
+  </div>`;
+  };
+  const lead = a.additions === b.additions ? 'a tie' : `@${esc((a.additions > b.additions ? a : b).handle || (a.additions > b.additions ? a : b).login)} leads by +${fmt(Math.abs(a.additions - b.additions))} lines`;
+  return `
+<section class="hero">
+  <h1>@${esc(a.handle || a.login)} vs @${esc(b.handle || b.login)}</h1>
+  <p class="lede">Code shipped with AI in ${year}: ${lead}.</p>
+</section>
+<div class="vs">${side(a, b)}${side(b, a)}</div>
+<div class="actions"><a class="btn primary" href="/private">${GH_ICON} Count my commits</a></div>`;
+}
+
+// Owner-only overview: people, cards, visits, failures, backup.
+export function adminPage({ cards, totals, views, fails, unknownTags, done }) {
+  const ago = (d) => new Date(d).toISOString().slice(0, 16).replace('T', ' ');
+  const total = views.perDay.reduce((s, d) => s + d.n, 0);
+  return `
+<section class="hero"><h1>Admin</h1>
+${done ? `<div class="notice">${esc({ hide: 'Card hidden.', show: 'Card shown again.', delete: 'Card deleted.', missing: 'Card not found.', unconfirmed: 'Not deleted: type the card id to confirm.' }[done] || 'Done.')}</div>` : ''}
+<p class="lede">${fmt(totals.users)} people · +${fmt(totals.lines)} lines · ${fmt(cards.length)} cards stored · ${fmt(total)} page views in 30 days</p>
+<div class="actions"><a class="btn" href="/admin/backup.json">Download backup (JSON)</a><a class="btn" href="/healthz/github">Settings check</a></div>
+<p class="fine">Hidden cards stay reachable by their link but are left out of the counter, the ranking, the leaderboard and comparisons.</p>
+</section>
+<h2>Cards</h2>
+<div class="scroll"><table class="admin">
+<thead><tr><th>Card</th><th>Year</th><th>Lines</th><th>Commits</th><th>From</th><th>Updated</th><th></th></tr></thead>
+<tbody>${cards.map((c) => `<tr class="${c.hidden ? 'hid' : ''}">
+  <td><a href="/u/${esc(c.login)}?year=${c.year}">${esc(c.login)}</a>${c.name ? `<br>${esc(c.name)}` : ''}${c.listed ? '<br>on leaderboard' : ''}${c.hidden ? '<br>hidden' : ''}</td>
+  <td>${c.year}</td><td>+${fmt(c.additions || 0)}</td><td>${fmt(c.commits || 0)}</td><td>${esc(sourcesText(c))}</td><td>${esc(ago(c.updatedAt))}</td>
+  <td>
+    <form method="post" action="/admin/card"><input type="hidden" name="login" value="${esc(c.login)}"><input type="hidden" name="year" value="${c.year}"><input type="hidden" name="action" value="${c.hidden ? 'show' : 'hide'}"><button class="link" type="submit">${c.hidden ? 'Show' : 'Hide'}</button></form>
+    <form method="post" action="/admin/card" onsubmit="var v=prompt('Delete this card for good? Type ${esc(c.login)} to confirm.');if(v===null)return false;this.confirm.value=v;"><input type="hidden" name="login" value="${esc(c.login)}"><input type="hidden" name="year" value="${c.year}"><input type="hidden" name="action" value="delete"><input type="hidden" name="confirm" value=""><button class="link" type="submit">Delete</button></form>
+  </td></tr>`).join('')}</tbody>
+</table></div>
+<h2>Visits, last 30 days</h2>
+<div class="scroll"><table class="admin"><thead><tr><th>Day</th><th>Views</th></tr></thead><tbody>${views.perDay.map((d) => `<tr><td>${esc(d.day)}</td><td>${fmt(d.n)}</td></tr>`).join('') || '<tr><td colspan="2">No visits counted yet.</td></tr>'}</tbody></table></div>
+<div class="vs">
+  <div><b>Top pages</b>${views.paths.map((r) => `<span class="fine mono">${fmt(r.n)} ${esc(r.path)}</span>`).join('') || '<span class="fine">none</span>'}</div>
+  <div><b>Sent by</b>${views.refs.map((r) => `<span class="fine mono">${fmt(r.n)} ${esc(r.ref)}</span>`).join('') || '<span class="fine">none yet</span>'}</div>
+</div>
+<h2>Failures</h2>
+<div class="scroll"><table class="admin"><thead><tr><th>When (UTC)</th><th>What</th><th>Detail</th></tr></thead><tbody>${fails.map((f) => `<tr><td>${esc(f.at)}</td><td>${esc(f.what)}</td><td>${esc(f.detail)} ${esc(JSON.stringify(f.ctx || {}))}</td></tr>`).join('') || '<tr><td colspan="3">None.</td></tr>'}</tbody></table></div>
+<h2>Unrecognised AI tags (since last restart)</h2>
+<p class="fine mono">${unknownTags.length ? unknownTags.map(([t, n]) => `${fmt(n)}× ${esc(t)}`).join('<br>') : 'None.'}</p>`;
 }

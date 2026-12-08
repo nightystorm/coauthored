@@ -12,7 +12,7 @@ import { renderCard } from './card.js';
 import { store, topPercent } from './store.js';
 import { rateLimit } from './ratelimit.js';
 import { headlineTool, splitText } from './tools.js';
-import { layout, landingPage, countingPage, sharePage, missingPage, privacyPage, privatePage, pastePage, deletePage } from './pages.js';
+import { layout, landingPage, countingPage, sharePage, missingPage, privacyPage, privatePage, pastePage, deletePage, adminPage, leaderboardPage, comparePage } from './pages.js';
 
 const require = createRequire(import.meta.url);
 const PORT = Number(process.env.PORT || 3000);
@@ -22,7 +22,13 @@ const HOST = new URL(BASE_URL).host;
 const setting = (name) => (process.env[name] || '').trim().replace(/^["']|["']$/g, '').trim();
 const CLIENT_ID = setting('GITHUB_CLIENT_ID');
 const CLIENT_SECRET = setting('GITHUB_CLIENT_SECRET');
-const thisYear = () => new Date().getUTCFullYear();
+// The year cards are counted for. January still counts the year just ended,
+// so people can make their Wrapped after the holidays.
+const thisYear = () => {
+  const d = new Date();
+  return d.getUTCMonth() === 0 ? d.getUTCFullYear() - 1 : d.getUTCFullYear();
+};
+const ADMINS = (process.env.ADMIN_LOGINS || 'nightystorm').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
 const app = express();
 app.disable('x-powered-by');
@@ -38,6 +44,23 @@ app.use(['/login', '/auth'], rateLimit({ limit: 20, name: 'sign-in' }));
 const fontOpts = { maxAge: '365d', immutable: true };
 app.use('/fonts/bricolage', express.static(path.dirname(require.resolve('@fontsource/bricolage-grotesque/files/bricolage-grotesque-latin-400-normal.woff2')), fontOpts));
 app.use('/fonts/mono', express.static(path.dirname(require.resolve('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2')), fontOpts));
+
+// Anonymous visit counts: which page and which site sent the visitor. No
+// cookies, no IP addresses, crawlers and our own API calls left out.
+const BOT_UA = /bot|crawl|spider|preview|facebookexternalhit|whatsapp|slack|discord|telegram|linkedin|embedly|curl|wget|python|node-fetch|headless/i;
+app.use((req, res, next) => {
+  if (req.method === 'GET' && !BOT_UA.test(req.get('user-agent') || '')) {
+    const p = req.path;
+    const page = p === '/' || /^\/(u\/[^/]+|private|privacy|add\/paste|top|vs\/[^/]+\/[^/]+|login(\/public)?|delete)$/.test(p);
+    if (page) {
+      let ref = '';
+      try { ref = new URL(req.get('referer') || '').host.replace(/^www\./, ''); } catch {}
+      if (ref === HOST.replace(/^www\./, '') || /railway\.app$/.test(ref)) ref = '';
+      store.addView(p.startsWith('/u/') ? `/u/${p.slice(3).toLowerCase()}` : p, ref.slice(0, 80)).catch(() => {});
+    }
+  }
+  next();
+});
 
 const cookie = (req, name) =>
   (req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).find(([k]) => k === name)?.[1];
@@ -61,6 +84,9 @@ app.get('/privacy', (req, res) => {
 app.get('/u/:login', async (req, res) => {
   const year = Number(req.query.year) || thisYear();
   const saved = await store.get(req.params.login, year);
+  if (!saved && !req.query.year && (await store.get(req.params.login, year - 1))) {
+    return res.redirect(`/u/${encodeURIComponent(req.params.login)}?year=${year - 1}`);
+  }
   if (!saved) {
     return res.status(404).send(layout({ title: 'Code Wrapped', baseUrl: BASE_URL, body: missingPage(req.params.login) }));
   }
@@ -220,6 +246,7 @@ const failures = [];
 function noteFailure(what, detail, ctx = {}) {
   failures.unshift({ at: new Date().toISOString().slice(0, 19).replace('T', ' '), what, detail: String(detail || '').replace(/gh[opsu]_[A-Za-z0-9]+/g, '[token]').slice(0, 200), ctx });
   failures.length = Math.min(failures.length, 15);
+  store.addFailure(failures[0]).catch(() => {});
 }
 
 app.get('/auth/callback', async (req, res) => {
@@ -440,6 +467,8 @@ async function rebuildCard(cardId, year, { profile, addEditKeyHash } = {}) {
     includesPrivate: Boolean(sources.find((s) => s.kind === 'github')?.includesPrivate),
     selfCounted: sources.some((s) => !s.verified),
     editKeys,
+    ...(existing.hidden ? { hidden: true } : {}),
+    ...(existing.listed ? { listed: true } : {}),
     updatedAt: new Date().toISOString(),
     ...stats,
   };
@@ -541,6 +570,85 @@ app.post('/api/card/delete', express.urlencoded({ extended: false }), async (req
   // Forget only this card's key; keep any other cards this browser owns.
   res.setHeader('Set-Cookie', writeEditCookie(editEntries(req).filter((e) => !sameId(e.id, card.login))));
   res.redirect('/?deleted=1');
+});
+
+// Opt in or out of the public leaderboard.
+app.post('/api/card/listed', express.urlencoded({ extended: false }), async (req, res) => {
+  const card = await ownedCard(req, thisYear(), wantedCard(req));
+  if (!card) return res.redirect('/?error=owner');
+  const listed = req.body.listed === '1';
+  await store.put({ ...card, ...(listed ? { listed: true } : { listed: undefined }) });
+  res.redirect(`/u/${encodeURIComponent(card.login)}`);
+});
+
+// ---------- leaderboard and compare ----------
+app.get('/top', async (req, res) => {
+  const year = Number(req.query.year) || thisYear();
+  const cards = await store.leaderboard(year, 50).catch(() => []);
+  res.send(layout({ title: `Top AI shippers ${year} · Code Wrapped`, baseUrl: BASE_URL, body: leaderboardPage({ cards, year }) }));
+});
+
+app.get('/vs/:a/:b', async (req, res) => {
+  const year = Number(req.query.year) || thisYear();
+  const [a, b] = await Promise.all([store.get(req.params.a, year), store.get(req.params.b, year)]);
+  if (!a || !b || a.hidden || b.hidden) {
+    return res.status(404).send(layout({ title: 'Code Wrapped', baseUrl: BASE_URL, body: missingPage(!a || a.hidden ? req.params.a : req.params.b) }));
+  }
+  res.send(layout({
+    title: `@${a.handle || a.login} vs @${b.handle || b.login} · Code Wrapped ${year}`,
+    description: `+${a.additions.toLocaleString('en-US')} vs +${b.additions.toLocaleString('en-US')} lines shipped with AI in ${year}.`,
+    image: `${BASE_URL}/card/${a.login}/${year}.png?v=${Date.parse(a.updatedAt)}`,
+    url: `${BASE_URL}/vs/${a.login}/${b.login}`,
+    baseUrl: BASE_URL,
+    body: comparePage({ a, b, year }),
+  }));
+});
+
+// ---------- admin ----------
+// Only for the owner of an admin card (ADMIN_LOGINS, default nightystorm),
+// proven by the same browser key that lets people edit their own card.
+async function isAdmin(req) {
+  const years = [thisYear(), new Date().getUTCFullYear()];
+  for (const login of ADMINS) for (const y of years) if (await ownedCard(req, y, login)) return true;
+  return false;
+}
+const noindex = (res) => res.set('X-Robots-Tag', 'noindex, nofollow').set('Cache-Control', 'no-store');
+
+app.get('/admin', async (req, res) => {
+  noindex(res);
+  if (!(await isAdmin(req))) return res.status(404).send(layout({ title: 'Code Wrapped', baseUrl: BASE_URL, body: missingPage('admin') }));
+  const [cards, totals, views, fails] = await Promise.all([
+    store.listCards(), store.stats(), store.viewStats(30), store.recentFailures(50),
+  ]);
+  res.send(layout({ title: 'Admin · Code Wrapped', baseUrl: BASE_URL, body: adminPage({ cards, totals, views, fails, unknownTags: [...unknownTagCounts], done: req.query.done }) }));
+});
+
+app.post('/admin/card', express.urlencoded({ extended: false }), async (req, res) => {
+  noindex(res);
+  if (!(await isAdmin(req))) return res.status(404).end();
+  const { login, action } = req.body;
+  const year = Number(req.body.year);
+  const card = await store.get(String(login || ''), year);
+  if (!card) return res.redirect('/admin?done=missing');
+  if (action === 'hide' || action === 'show') {
+    await store.put({ ...card, ...(action === 'hide' ? { hidden: true } : { hidden: undefined }) });
+  } else if (action === 'delete' && req.body.confirm === card.login) {
+    await store.deleteCard(card.login);
+    const prefix = `${card.login.toLowerCase()}:`;
+    for (const k of [...pngCache.keys()]) if (k.startsWith(prefix)) pngCache.delete(k);
+  } else {
+    return res.redirect('/admin?done=unconfirmed');
+  }
+  res.redirect(`/admin?done=${action}`);
+});
+
+// Full copy of the cards and their counted commits, as JSON.
+app.get('/admin/backup.json', async (req, res) => {
+  noindex(res);
+  if (!(await isAdmin(req))) return res.status(404).end();
+  const day = new Date().toISOString().slice(0, 10);
+  res.set('Content-Disposition', `attachment; filename="codewrapped-backup-${day}.json"`);
+  res.json({ exportedAt: new Date().toISOString(), ...(await store.dump()) });
 });
 
 // Signs a short-lived token that proves requests come from the app itself.
