@@ -2,7 +2,8 @@
 // git logs). Each source holds one row per AI co-authored commit:
 //   { sha, date: 'YYYY-MM-DD', additions, deletions, tools: [ids],
 //     repoKey, repo (public name or null), private }
-// The same commit found in two sources is counted once (by sha).
+// The same commit found in two sources is counted once (by sha). Sources
+// also carry lines: [[short sha, lines added]] for every commit, AI or not.
 import { toolById } from './tools.js';
 
 export const BULK_LINES = 20000;
@@ -89,11 +90,26 @@ export function aggregate(sources) {
     group(all.filter((r) => r.kind === 'self'), 'self'),
   ].filter(Boolean);
 
-  // Each source counted its own AI commits in its total, so remove the
-  // ones we merged as duplicates. Non-AI overlaps can't be detected.
+  // Lines of every commit, AI or not, as [short sha, lines added]. Only when
+  // every source sent them (older ones didn't), so the share is never half
+  // counted. Commits found by two sources count once.
+  let totalAdditions = null;
+  let everyCount = null;
+  if (sorted.length && sorted.every((src) => Array.isArray(src.lines))) {
+    const every = new Map();
+    for (const src of sorted) for (const [sha, a] of src.lines) if (!every.has(sha)) every.set(sha, a);
+    for (const row of rows.values()) if (!every.has(row.sha.slice(0, 12))) every.set(row.sha.slice(0, 12), row.additions || 0);
+    totalAdditions = 0;
+    for (const a of every.values()) if (a <= BULK_LINES) totalAdditions += a;
+    totalAdditions = Math.max(totalAdditions, additions);
+    everyCount = every.size;
+  }
+
+  // Otherwise each source counted its own AI commits in its total, so remove
+  // the ones we merged as duplicates. Non-AI overlaps can't be detected.
   const totalCommits = Math.max(
     rows.size,
-    sorted.reduce((s, src) => s + (src.totalCommits || 0), 0) - duplicates,
+    everyCount ?? sorted.reduce((s, src) => s + (src.totalCommits || 0), 0) - duplicates,
   );
 
   return {
@@ -105,6 +121,7 @@ export function aggregate(sources) {
     months,
     tools: [...tools.values()].sort((a, b) => b.additions - a.additions || b.commits - a.commits),
     totalCommits,
+    totalAdditions,
     activeDays: days.size,
     longestStreak,
     busiestDay: best && best[1] > 0 ? { date: best[0], additions: best[1] } : null,

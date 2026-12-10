@@ -81,3 +81,26 @@ export function splitText(card, max = 3) {
   if (list.length < 2) return '';
   return list.slice(0, max).map((t) => `${t.name} ${Math.max(1, Math.round(t.share * 100))}%`).join(', ');
 }
+
+// AI's share of the year: of all lines added when we know them (cards
+// counted since Dec 2026), otherwise of commits.
+export function aiShare(card) {
+  const pct = (a, b) => (a ? Math.min(100, Math.max(1, Math.round((a / b) * 100))) : 0);
+  if (card.totalAdditions) return { pct: pct(card.additions, card.totalAdditions), lines: true, total: card.totalAdditions };
+  if (card.totalCommits) return { pct: pct(card.commits, card.totalCommits), lines: false, total: card.totalCommits };
+  return null;
+}
+
+// 8,412 / 612k / 1.2M
+export function shortNum(n) {
+  if (n < 10000) return n.toLocaleString('en-US');
+  if (n < 999500) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+// "23% of my 612k lines" / "88% of my commits"
+export function shareText(card) {
+  const s = aiShare(card);
+  if (!s) return '';
+  return s.lines ? `${s.pct}% of my ${shortNum(s.total)} lines` : `${s.pct}% of my commits`;
+}

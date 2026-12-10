@@ -1,5 +1,5 @@
 // HTML templates. Plain template strings, no build step.
-import { TOOLS, cardTools, headlineTool, splitText } from './tools.js';
+import { TOOLS, aiShare, cardTools, headlineTool, shareText, splitText } from './tools.js';
 import { statColumns } from './card.js';
 import { BULK_LINES } from './aggregate.js';
 
@@ -303,8 +303,8 @@ export function deletePage(card) {
 export function sharePage({ card, pageUrl, image, justCounted, removed, added, owner }) {
   const tools = cardTools(card);
   const split = splitText(card);
-  const aiShare = card.totalCommits ? Math.max(1, Math.round((card.commits / card.totalCommits) * 100)) : null;
-  const text = `I shipped +${fmt(card.additions)} lines of code with ${headlineTool(card)} in ${card.year}${split ? ` (${split})` : ''}.${aiShare ? ` AI co-wrote ${aiShare}% of my commits.` : ''}${card.rank ? ` Top ${card.rank}% on Code Wrapped.` : ''} How much did you?`;
+  const share = shareText(card);
+  const text = `I shipped +${fmt(card.additions)} lines of code with ${headlineTool(card)} in ${card.year}${split ? ` (${split})` : ''}.${share ? ` AI co-wrote ${share}.` : ''}${card.rank ? ` Top ${card.rank}% on Code Wrapped.` : ''} How much did you?`;
   const stats = statColumns(card);
   const enc = encodeURIComponent;
   const x = `https://twitter.com/intent/tweet?text=${enc(text)}&url=${enc(pageUrl)}`;
@@ -328,7 +328,7 @@ ${empty || !(stats.length || card.rank) ? '' : `<dl class="stats">
   ${card.rank ? `<div class="rank"><dt>Top ${card.rank}%</dt><dd>more lines than ${100 - card.rank}% of developers on Code Wrapped</dd></div>` : ''}
   ${stats.map(([v, l]) => `<div><dt>${esc(v)}</dt><dd>${esc(l)}</dd></div>`).join('')}
 </dl>`}
-${!empty && card.totalCommits ? `<p class="fine">AI share is counted from <code>Co-authored-by</code> tags. Commits without one count as non-AI, even if AI wrote them: edits made on github.com, commits from sessions with the AI tag turned off, or messages typed by hand.</p>` : ''}
+${!empty && card.totalCommits ? `<p class="fine">${card.totalAdditions ? `The share counts lines added in AI-tagged commits against all ${fmt(card.totalAdditions)} lines you added in ${card.year}. ` : ''}AI share is counted from <code>Co-authored-by</code> tags. Commits without one count as non-AI, even if AI wrote them: edits made on github.com, commits from sessions with the AI tag turned off, or messages typed by hand.</p>` : ''}
 ${card.bulkCommits ? `<p class="fine">${fmt(card.bulkCommits)} very large ${card.bulkCommits === 1 ? 'commit' : 'commits'} (over ${fmt(BULK_LINES)} lines added, usually lock files or generated code) ${card.bulkCommits === 1 ? 'is' : 'are'} counted as ${card.bulkCommits === 1 ? 'a commit' : 'commits'} but ${card.bulkCommits === 1 ? 'its' : 'their'} lines are left out.</p>` : ''}
 ${empty ? '' : `<table class="tools">
   <thead><tr><th>Tool</th><th>Commits</th><th>Lines added</th><th>Share</th></tr></thead>
@@ -517,7 +517,7 @@ $('add').addEventListener('click', async () => {
   try {
     const r = await fetch('/api/sources/paste', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ card: ${JSON.stringify(card.login).replace(/</g, '\\u003c')}, name: $('reponame').value.trim(), totalCommits: parsed.totalCommits, commits: parsed.commits }),
+      body: JSON.stringify({ card: ${JSON.stringify(card.login).replace(/</g, '\\u003c')}, name: $('reponame').value.trim(), totalCommits: parsed.totalCommits, commits: parsed.commits, lines: parsed.lines }),
     });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Something went wrong.');
@@ -547,7 +547,8 @@ ${cards.length ? `<table class="tools">
 
 export function comparePage({ a, b, year }) {
   const side = (c, other) => {
-    const share = c.totalCommits ? `${Math.max(1, Math.round((c.commits / c.totalCommits) * 100))}% of commits with AI` : '';
+    const ai = aiShare(c);
+    const share = ai ? `${ai.pct}% of ${ai.lines ? 'lines' : 'commits'} with AI` : '';
     return `<div class="${c.additions >= other.additions ? 'win' : ''}">
     <a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}" class="mono">@${esc(c.handle || c.login)}</a>
     <b class="big">+${fmt(c.additions)}</b>

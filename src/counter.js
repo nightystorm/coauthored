@@ -49,28 +49,22 @@ async function gh(token, url, opts = {}, attempt = 0) {
 const day = 86400000;
 const iso = (t) => new Date(t).toISOString().slice(0, 10);
 
-async function searchRange(token, login, from, to, found, onProgress) {
-  const q = `author:${login} "Co-authored-by" merge:false author-date:${iso(from)}..${iso(to)}`;
+// Runs a commit search for one date range, splitting it in halves until each
+// piece has at most 1000 results (the most GitHub search will return).
+async function searchRange(token, base, from, to, onItems) {
+  const q = `${base} author-date:${iso(from)}..${iso(to)}`;
   const first = await gh(token, `/search/commits?q=${encodeURIComponent(q)}&per_page=100&page=1`);
   if (first.total_count > 1000 && to - from >= day) {
     const mid = from + Math.floor((to - from) / day / 2) * day;
-    await searchRange(token, login, from, mid, found, onProgress);
-    await searchRange(token, login, mid + day, to, found, onProgress);
+    await searchRange(token, base, from, mid, onItems);
+    await searchRange(token, base, mid + day, to, onItems);
     return;
   }
   const pages = Math.min(10, Math.ceil(first.total_count / 100));
-  const add = (items) => {
-    for (const it of items) {
-      const tools = toolsInMessage(it.commit.message);
-      if (tools.length) found.set(it.sha, { ...it, tools });
-      for (const tag of unknownAiTags(it.commit.message)) found.unknown.add(tag);
-    }
-    onProgress?.({ phase: 'search', found: found.size });
-  };
-  add(first.items);
+  onItems(first.items);
   for (let p = 2; p <= pages; p++) {
     const r = await gh(token, `/search/commits?q=${encodeURIComponent(q)}&per_page=100&page=${p}`);
-    add(r.items);
+    onItems(r.items);
   }
 }
 
@@ -85,7 +79,7 @@ const MAX_BRANCHES = 60;
 const MAX_PAGES = 10;
 // GitHub allows a signed-in user 5,000 requests an hour; leave plenty spare.
 const MAX_REQUESTS = 1500;
-async function scanBranches({ token, installationId, login, from, to, found, onProgress }) {
+async function scanBranches({ token, installationId, login, from, to, found, every, onProgress }) {
   const repos = [];
   for (let page = 1; page <= 10 && repos.length < MAX_REPOS; page++) {
     const r = await gh(token, `/user/installations/${installationId}/repositories?per_page=100&page=${page}`);
@@ -131,6 +125,7 @@ async function scanBranches({ token, installationId, login, from, to, found, onP
         }
         for (const c of list) {
           if ((c.parents || []).length > 1) continue; // merge commit
+          if (every && !every.has(c.sha)) every.set(c.sha, c.node_id);
           if (isDefault) onDefault.add(c.sha);
           else if (!onDefault.has(c.sha)) elsewhere.add(c.sha);
           if (found.has(c.sha)) continue;
@@ -157,37 +152,57 @@ async function scanBranches({ token, installationId, login, from, to, found, onP
 
 // Finds this year's AI co-authored commits on GitHub and returns them as a
 // source for aggregate.js, plus the user's total commit count.
+// Above this many commits a year we only search the AI ones (a full sweep
+// would take too long), and the card shows its share by commits instead.
+const MAX_ALL = 6000;
+
 export async function countGitHub({ token, login, year, onProgress, installationId }) {
   const from = Date.UTC(year, 0, 1);
   const to = Math.min(Date.UTC(year, 11, 31), Date.now());
   const found = new Map();
   found.unknown = new Set();
-  await searchRange(token, login, from, to, found, onProgress);
+  const allBase = `author:${login} merge:false`;
+  const yearTotal = (await gh(token, `/search/commits?q=${encodeURIComponent(`${allBase} author-date:${iso(from)}..${iso(to)}`)}&per_page=1`)).total_count;
+  // every: all of the user's commits this year (sha -> node id), AI or not,
+  // so the card can say what share of all lines AI co-wrote.
+  const every = yearTotal <= MAX_ALL ? new Map() : null;
+  const onItems = (items) => {
+    for (const it of items) {
+      every?.set(it.sha, it.node_id);
+      const tools = toolsInMessage(it.commit.message);
+      if (tools.length) found.set(it.sha, { ...it, tools });
+      for (const tag of unknownAiTags(it.commit.message)) found.unknown.add(tag);
+    }
+    onProgress?.({ phase: 'search', found: found.size });
+  };
+  await searchRange(token, every ? allBase : `${allBase} "Co-authored-by"`, from, to, onItems);
   // Unmerged work, only when the user let us read their repos.
   let branchOnly = 0;
   if (installationId) {
     try {
-      branchOnly = await scanBranches({ token, installationId, login, from, to, found, onProgress });
+      branchOnly = await scanBranches({ token, installationId, login, from, to, found, every, onProgress });
     } catch (e) {
       console.error('branch scan failed', login, e.message);
     }
   }
 
+  // Lines added for every commit (or just the AI ones), 100 per request.
   const items = [...found.values()];
+  const nodeIds = new Map(items.map((it) => [it.sha, it.node_id]));
+  for (const [sha, id] of every || []) if (id) nodeIds.set(sha, id);
+  const ids = [...nodeIds.values()];
   const stats = new Map();
-  for (let i = 0; i < items.length; i += 100) {
-    const ids = items.slice(i, i + 100).map((it) => it.node_id);
+  for (let i = 0; i < ids.length; i += 100) {
     const r = await gh(token, '/graphql', {
       method: 'POST',
-      body: JSON.stringify({ query: STATS_QUERY, variables: { ids } }),
+      body: JSON.stringify({ query: STATS_QUERY, variables: { ids: ids.slice(i, i + 100) } }),
     });
     for (const n of r.data?.nodes || []) if (n?.oid) stats.set(n.oid, n);
-    onProgress?.({ phase: 'stats', done: Math.min(i + 100, items.length), total: items.length });
+    onProgress?.({ phase: 'stats', done: Math.min(i + 100, ids.length), total: ids.length });
   }
 
-  // All commits this year, AI or not, so we can say what share AI co-wrote.
-  const allQ = `author:${login} merge:false author-date:${iso(from)}..${iso(to)}`;
-  const totalCommits = (await gh(token, `/search/commits?q=${encodeURIComponent(allQ)}&per_page=1`)).total_count + branchOnly;
+  const totalCommits = every ? every.size : yearTotal + branchOnly;
+  const lines = every ? [...every.keys()].map((sha) => [sha.slice(0, 12), stats.get(sha)?.additions || 0]) : null;
 
   const commits = items.map((it) => {
     const s = stats.get(it.sha) || { additions: 0, deletions: 0 };
@@ -208,7 +223,7 @@ export async function countGitHub({ token, login, year, onProgress, installation
   });
 
   return {
-    source: { key: 'github', kind: 'github', label: 'GitHub', verified: true, totalCommits: Math.max(totalCommits, commits.length), commits },
+    source: { key: 'github', kind: 'github', label: 'GitHub', verified: true, totalCommits: Math.max(totalCommits, commits.length), commits, lines },
     unknownTags: [...found.unknown],
   };
 }

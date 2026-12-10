@@ -24,7 +24,7 @@ export function folderCommands(year) {
 
 export function parsePastedLog(text, year) {
   const commits = [];
-  const all = new Set();
+  const all = new Map(); // sha -> commit, AI or not
   let cur = null;
   let repo = -1; // index of the current ###REPO block, -1 for a single repo
   const repoNames = [];
@@ -43,9 +43,10 @@ export function parsePastedLog(text, year) {
       done();
       const [sha, date, trailers = ''] = line.slice(3).split('|');
       if (!/^[0-9a-f]{40}$/i.test(sha) || !date?.startsWith(String(year))) continue;
-      all.add(sha.toLowerCase());
       const message = trailers.split('\x1f').filter(Boolean).map((t) => `Co-authored-by: ${t}`).join('\n');
       cur = { sha: sha.toLowerCase(), date: date.slice(0, 10), additions: 0, deletions: 0, tools: toolsInMessage(message), ...(repo >= 0 ? { repo } : {}) };
+      if (all.has(cur.sha)) cur = { ...cur, tools: [] }; // second clone: already counted
+      else all.set(cur.sha, cur);
       continue;
     }
     // numstat: "<added>\t<deleted>\t<path>"; binary files show "-".
@@ -60,7 +61,11 @@ export function parsePastedLog(text, year) {
   const seen = new Set();
   const unique = commits.filter((c) => !seen.has(c.sha) && seen.add(c.sha));
   const reposWithAi = new Set(unique.map((c) => c.repo ?? -1)).size;
-  return { totalCommits: all.size, commits: unique, repos: repoNames.length || 1, reposWithAi };
+  // Every commit's lines (AI or not), as [short sha, lines added], so the
+  // card can say what share of all lines AI co-wrote.
+  const lines = [...all.values()].map((c) => [c.sha.slice(0, 12), c.additions]);
+  const totalAdditions = lines.reduce((s, [, a]) => s + a, 0);
+  return { totalCommits: all.size, commits: unique, repos: repoNames.length || 1, reposWithAi, lines, totalAdditions };
 }
 
 // Server side: accept only well-formed rows, nothing else.
@@ -81,4 +86,16 @@ export function cleanRows(rows, year, knownTools) {
     out.push({ sha, date, additions: n(r.additions), deletions: n(r.deletions), tools, ...(repo !== null ? { repo } : {}) });
   }
   return out;
+}
+
+// Server side: [short sha, lines added] pairs for every commit.
+export function cleanLines(rows) {
+  if (!Array.isArray(rows)) return null;
+  const out = new Map();
+  for (const r of rows.slice(0, 100000)) {
+    const sha = String(Array.isArray(r) ? r[0] : '').toLowerCase();
+    if (!/^[0-9a-f]{12}$/.test(sha)) continue;
+    out.set(sha, Math.max(0, Math.min(Number(r[1]) || 0, 10_000_000)));
+  }
+  return out.size ? [...out] : null;
 }

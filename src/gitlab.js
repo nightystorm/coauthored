@@ -88,6 +88,7 @@ export async function countGitLab({ token, user, year, onProgress }) {
   const commits = [];
   const unknown = new Set();
   let totalCommits = 0;
+  const lines = new Map(); // every commit, AI or not: short sha -> lines added
   for (const [i, p] of projects.entries()) {
     onProgress?.({ phase: 'gitlab', done: i, total: projects.length, found: commits.length });
     const pub = p.visibility === 'public';
@@ -102,6 +103,7 @@ export async function countGitLab({ token, user, year, onProgress }) {
         if ((c.parent_ids || []).length > 1) continue; // merge commit
         if (!emails.has(String(c.author_email || '').toLowerCase()) && !sameName(c.author_name)) continue;
         totalCommits += 1;
+        lines.set(String(c.id).slice(0, 12).toLowerCase(), c.stats?.additions || 0);
         const tools = toolsInMessage(c.message || '');
         for (const t of unknownAiTags(c.message || '')) unknown.add(t);
         if (!tools.length) continue;
@@ -125,7 +127,7 @@ export async function countGitLab({ token, user, year, onProgress }) {
   // The same commit can show up on several branches; keep it once.
   const unique = [...new Map(commits.map((c) => [c.sha, c])).values()];
   return {
-    source: { key: 'gitlab', kind: 'gitlab', label: 'GitLab', verified: true, totalCommits: Math.max(totalCommits - (commits.length - unique.length), unique.length), commits: unique },
+    source: { key: 'gitlab', kind: 'gitlab', label: 'GitLab', verified: true, totalCommits: Math.max(lines.size, unique.length), commits: unique, lines: [...lines] },
     unknownTags: [...unknown],
   };
 }

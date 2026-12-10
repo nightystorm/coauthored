@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import satori from 'satori';
 import { Resvg } from '@resvg/resvg-js';
-import { cardTools, headlineTool } from './tools.js';
+import { aiShare, cardTools, headlineTool, shortNum } from './tools.js';
 
 const require = createRequire(import.meta.url);
 const font = (pkg, file) => fs.readFileSync(require.resolve(`@fontsource/${pkg}/files/${file}`));
@@ -73,7 +73,8 @@ function toolSplit(card, width = 600) {
 // The four "Wrapped" stats. Cards saved before these existed show none.
 export function statColumns(card) {
   const cols = [];
-  if (card.totalCommits) cols.push([`${Math.max(1, Math.round((card.commits / card.totalCommits) * 100))}%`, 'of my commits had AI']);
+  const share = aiShare(card);
+  if (share) cols.push([`${share.pct}%`, share.lines ? `of my ${shortNum(share.total)} lines` : 'of my commits had AI']);
   if (card.activeDays) cols.push([fmt(card.activeDays), card.activeDays === 1 ? 'active day' : 'active days']);
   if (card.longestStreak) cols.push([`${card.longestStreak} ${card.longestStreak === 1 ? 'day' : 'days'}`, 'longest streak']);
   if (card.busiestDay) cols.push([shortDate(card.busiestDay.date), `best day, +${fmt(card.busiestDay.additions)}`]);

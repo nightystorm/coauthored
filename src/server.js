@@ -5,13 +5,13 @@ import { createRequire } from 'node:module';
 import express from 'express';
 import { countGitHub, getUser } from './counter.js';
 import { aggregate } from './aggregate.js';
-import { cleanRows } from './paste.js';
+import { cleanRows, cleanLines } from './paste.js';
 import { GITLAB, countGitLab, getGitLabUser, revokeGitLab } from './gitlab.js';
 import { TOOLS } from './tools.js';
 import { renderCard } from './card.js';
 import { store, topPercent } from './store.js';
 import { rateLimit } from './ratelimit.js';
-import { headlineTool, splitText } from './tools.js';
+import { aiShare, headlineTool, splitText } from './tools.js';
 import { layout, landingPage, countingPage, sharePage, missingPage, privacyPage, privatePage, pastePage, deletePage, adminPage, leaderboardPage, comparePage } from './pages.js';
 
 const require = createRequire(import.meta.url);
@@ -100,7 +100,8 @@ app.get('/u/:login', async (req, res) => {
   // Rank in the image URL so previews refresh when the rank changes.
   const image = `${BASE_URL}/card/${card.login}/${year}.png?v=${Date.parse(card.updatedAt)}-${card.rank || 0}`;
   const split = splitText(card);
-  const share = card.totalCommits ? ` AI co-wrote ${Math.max(1, Math.round((card.commits / card.totalCommits) * 100))}% of commits.` : '';
+  const ai = aiShare(card);
+  const share = ai ? ` AI co-wrote ${ai.pct}% of ${ai.lines ? 'the lines' : 'commits'}.` : '';
   const desc = `${card.commits.toLocaleString('en-US')} commits co-authored with ${headlineTool(card)} in ${year}${split ? `: ${split}` : ''}.${share}${card.rank ? ` Top ${card.rank}% on Code Wrapped.` : ''}`;
   res.send(
     layout({
@@ -338,6 +339,8 @@ async function runJob(job, token, user, installationId, glCards = []) {
         const seen = new Set(source.commits.map((c) => c.sha));
         source.commits.push(...kept.filter((c) => !seen.has(c.sha)));
         source.totalCommits = Math.max(old.totalCommits || 0, source.totalCommits + kept.length);
+        // Keep the line counts of private commits too (merged by sha).
+        source.lines = source.lines && old.lines ? [...new Map([...old.lines, ...source.lines])] : null;
         source.includesPrivate = true;
       }
     }
@@ -530,6 +533,7 @@ app.post('/api/sources/paste', express.json({ limit: '3mb' }), async (req, res) 
     const key = `paste:${name.toLowerCase()}`;
     await store.putSource(card.login, year, {
       key, kind: 'paste', label: name, verified: false, totalCommits,
+      lines: cleanLines(req.body?.lines),
       commits: commits.map(({ repo, ...c }) => ({ ...c, repoKey: repo == null ? key : `${key}#${repo}`, repo: null, private: true })),
       updatedAt: new Date().toISOString(),
     });
