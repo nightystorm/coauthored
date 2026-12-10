@@ -348,6 +348,15 @@ ${owner ? ownerPanel(card) : `<p class="fine">Your card? To add more repos or de
 <figure>
   <img class="card-img" src="${esc(image)}" alt="Card: +${fmt(card.additions)} lines of code shipped with ${esc(headlineTool(card))} in ${card.year} by @${esc(card.handle || card.login)}" width="1200" height="630">
 </figure>
+<div class="share">
+  <a class="btn primary" href="${esc(x)}" target="_blank" rel="noopener">Post on X</a>
+  <a class="btn" href="${esc(li)}" target="_blank" rel="noopener">Share on LinkedIn</a>
+  <a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">Send on WhatsApp</a>
+  <button class="btn" id="copy" type="button">Copy link</button>
+  <a class="btn" href="${esc(image)}" download="codewrapped-${esc(card.login)}-${card.year}.png">Download image</a>
+  <button class="btn" id="native" type="button" hidden>Share…</button>
+</div>
+<p class="fine">On LinkedIn and WhatsApp the card appears as the link preview. Counted ${new Date(card.updatedAt).toUTCString().slice(5, 16)}. <a href="${card.includesPrivate ? '/private' : '/login'}">Count again</a></p>
 ${empty || !(stats.length || card.rank) ? '' : `<dl class="stats">
   ${card.rank ? `<div class="rank"><dt>Top ${card.rank}%</dt><dd>more lines than ${100 - card.rank}% of developers on Code Wrapped</dd></div>` : ''}
   ${stats.map(([v, l]) => `<div><dt>${esc(v)}</dt><dd>${esc(l)}</dd></div>`).join('')}
@@ -374,15 +383,6 @@ ${empty || !card.repoList?.length ? '' : `<table class="tools repos">
   }).join('')}</tbody>
 </table>
 ${card.repoList.some((r) => r.group === 'private' || r.group === 'self') ? '<p class="fine">Private and pasted repo names are never shown. Pasted repos are counted by their owner and are left out of the ranking.</p>' : ''}`}
-<div class="share">
-  <a class="btn primary" href="${esc(x)}" target="_blank" rel="noopener">Post on X</a>
-  <a class="btn" href="${esc(li)}" target="_blank" rel="noopener">Share on LinkedIn</a>
-  <a class="btn" href="${esc(wa)}" target="_blank" rel="noopener">Send on WhatsApp</a>
-  <button class="btn" id="copy" type="button">Copy link</button>
-  <a class="btn" href="${esc(image)}" download="codewrapped-${esc(card.login)}-${card.year}.png">Download image</a>
-  <button class="btn" id="native" type="button" hidden>Share…</button>
-</div>
-<p class="fine">On LinkedIn and WhatsApp the card appears as the link preview. Counted ${new Date(card.updatedAt).toUTCString().slice(5, 16)}. <a href="${card.includesPrivate ? '/private' : '/login'}">Count again</a></p>
 <form class="compare" onsubmit="var f=this.friend.value.trim().split('/u/').pop().split(/[?#]/)[0].replace('@','');if(f){location.href='/vs/${esc(encodeURIComponent(card.login))}/'+encodeURIComponent(f);}return false;">
   <label class="fine" for="friend">Compare with a friend who has a card</label>
   <div class="row"><input id="friend" name="friend" placeholder="their username or card link" autocomplete="off"><button class="btn" type="submit">Compare</button></div>
