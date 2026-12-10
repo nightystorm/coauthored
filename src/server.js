@@ -12,6 +12,7 @@ import { renderCard, renderStory } from './card.js';
 import { story as buildStory } from './story.js';
 import { store, topPercent } from './store.js';
 import { rateLimit } from './ratelimit.js';
+import { countryOf, cleanCountry } from './geo.js';
 import { aiShare, headlineTool, splitText } from './tools.js';
 import { layout, landingPage, countingPage, sharePage, missingPage, privacyPage, privatePage, pastePage, deletePage, adminPage, leaderboardPage, comparePage } from './pages.js';
 
@@ -44,6 +45,7 @@ app.use(['/login', '/auth'], rateLimit({ limit: 20, name: 'sign-in' }));
 // change under the same name, so browsers may keep them for a year.
 const fontOpts = { maxAge: '365d', immutable: true };
 app.use('/fonts/bricolage', express.static(path.dirname(require.resolve('@fontsource/bricolage-grotesque/files/bricolage-grotesque-latin-400-normal.woff2')), fontOpts));
+app.use('/flags', express.static(fileURLToPath(new URL('../node_modules/flag-icons/flags/4x3', import.meta.url)), { maxAge: '30d' }));
 app.use('/fonts/mono', express.static(path.dirname(require.resolve('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal.woff2')), fontOpts));
 
 // Anonymous visit counts: which page and which site sent the visitor. No
@@ -310,7 +312,7 @@ app.get('/auth/callback', async (req, res) => {
     // Signing in proves this is the card's owner, so this browser gets an
     // edit key to add more sources to the card later.
     const editKey = crypto.randomBytes(24).toString('base64url');
-    const job = { status: 'running', login: user.login, progress: { phase: 'search', found: 0 }, startedAt: Date.now(), editKeyHash: hashKey(editKey) };
+    const job = { status: 'running', login: user.login, progress: { phase: 'search', found: 0 }, startedAt: Date.now(), editKeyHash: hashKey(editKey), country: countryOf(req.ip) };
     jobs.set(id, job);
     // GitLab-only cards this browser owns get folded into the GitHub card.
     const glCards = [];
@@ -371,6 +373,7 @@ async function runJob(job, token, user, installationId, glCards = []) {
     await rebuildCard(user.login, year, {
       profile: { name: user.name, avatarUrl: user.avatar_url },
       addEditKeyHash: job.editKeyHash,
+      country: job.country,
     });
     job.ok = true;
   } catch (e) {
@@ -440,6 +443,7 @@ app.get('/auth/gitlab/callback', async (req, res) => {
       cookies.push(editCookie(req, cardId, editKey));
     }
     const id = crypto.randomBytes(12).toString('hex');
+    const country = countryOf(req.ip);
     const job = { status: 'running', login: cardId, display: owned ? owned.handle || owned.login : user.username, progress: { phase: 'gitlab', done: 0, total: 0 }, startedAt: Date.now() };
     jobs.set(id, job);
     (async () => {
@@ -453,6 +457,7 @@ app.get('/auth/gitlab/callback', async (req, res) => {
         await rebuildCard(cardId, year, {
           profile: owned ? null : { name: user.name, avatarUrl: user.avatar_url, handle: user.username },
           addEditKeyHash: editKeyHash,
+          country,
         });
         job.ok = true;
       } catch (e) {
@@ -476,7 +481,9 @@ app.get('/auth/gitlab/callback', async (req, res) => {
 // ---------- cards built from sources ----------
 
 // Recomputes a card from all its sources, saves it and draws its image.
-async function rebuildCard(cardId, year, { profile, addEditKeyHash } = {}) {
+// country: guessed from the IP at count time, used only if the card has none
+// yet. An owner's own choice (or removal, stored as '') is never overwritten.
+async function rebuildCard(cardId, year, { profile, addEditKeyHash, country } = {}) {
   const existing = (await store.get(cardId, year)) || {};
   const sources = await store.getSources(cardId, year);
   const stats = aggregate(sources);
@@ -493,6 +500,7 @@ async function rebuildCard(cardId, year, { profile, addEditKeyHash } = {}) {
     editKeys,
     ...(existing.hidden ? { hidden: true } : {}),
     ...(existing.listed === false ? { listed: false } : {}),
+    ...(existing.country !== undefined ? { country: existing.country } : country ? { country } : {}),
     updatedAt: new Date().toISOString(),
     ...stats,
   };
@@ -558,7 +566,7 @@ app.post('/api/sources/paste', express.json({ limit: '3mb' }), async (req, res) 
       commits: commits.map(({ repo, ...c }) => ({ ...c, repoKey: repo == null ? key : `${key}#${repo}`, repo: null, private: true })),
       updatedAt: new Date().toISOString(),
     });
-    const updated = await rebuildCard(card.login, year);
+    const updated = await rebuildCard(card.login, year, { country: countryOf(req.ip) });
     res.json({ ok: true, url: `/u/${encodeURIComponent(updated.login)}?added=1` });
   } catch (e) {
     console.error('paste failed', e);
@@ -603,6 +611,14 @@ app.post('/api/card/listed', express.urlencoded({ extended: false }), async (req
   if (!card) return res.redirect('/?error=owner');
   const listed = req.body.listed === '1';
   await store.put({ ...card, ...(listed ? { listed: undefined } : { listed: false }) });
+  res.redirect(`/u/${encodeURIComponent(card.login)}`);
+});
+
+// The owner picks the flag shown on their card and the leaderboard, or none.
+app.post('/api/card/country', express.urlencoded({ extended: false }), async (req, res) => {
+  const card = await ownedCard(req, thisYear(), wantedCard(req));
+  if (!card) return res.redirect('/?error=owner');
+  await store.put({ ...card, country: cleanCountry(req.body.country) });
   res.redirect(`/u/${encodeURIComponent(card.login)}`);
 });
 
@@ -779,4 +795,17 @@ app.use((err, req, res, next) => {
   res.status(500).send('Something went wrong.');
 });
 
-app.listen(PORT, () => console.log(`Code Wrapped running on ${BASE_URL}`));
+// Flags set by hand for cards counted before countries existed (Dec 2026).
+// Only fills a card that has no country yet, so owners' own choices win.
+const COUNTRY_SEED = [['nightystorm', 'CH'], ['a2bav', 'CH'], ['Videmak', 'UG']];
+async function seedCountries() {
+  for (const [login, code] of COUNTRY_SEED) {
+    const card = await store.get(login, 2026).catch(() => null);
+    if (card && card.country === undefined) await store.put({ ...card, country: code });
+  }
+}
+
+app.listen(PORT, () => {
+  console.log(`Code Wrapped running on ${BASE_URL}`);
+  seedCountries().catch((e) => console.error('country seed failed', e.message));
+});

@@ -3,6 +3,13 @@ import { story as buildStory, PERSONA_GUIDE } from './story.js';
 import { TOOLS, aiShare, cardTools, headlineTool, shareText, splitText } from './tools.js';
 import { statColumns } from './card.js';
 import { BULK_LINES } from './aggregate.js';
+import { COUNTRIES, countryName } from './geo.js';
+
+// Small flag image (emoji flags don't show on Windows).
+const flag = (code) => {
+  const name = code && countryName(code);
+  return name ? `<img class="flag" src="/flags/${code.toLowerCase()}.svg" alt="${esc(name)}" title="${esc(name)}" width="20" height="15" loading="lazy">` : '';
+};
 
 const esc = (s = '') =>
   String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -76,6 +83,11 @@ code, .mono { font-family: var(--mono); font-size: 0.88em; }
 .admin .hid { opacity: .45; }
 .scroll { overflow-x: auto; }
 .listed button.link { color: var(--add); }
+.flag { display: inline-block; width: 0.8em; height: auto; aspect-ratio: 4 / 3; margin-right: 0.3em; vertical-align: -0.02em; border-radius: 2px; }
+table .flag { width: 20px; margin-right: 8px; vertical-align: -2px; }
+.country { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.country label .flag { width: 18px; margin: 0 0 0 4px; vertical-align: -2px; }
+.country select { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 220px; }
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .modes { display: flex; gap: 8px; flex-wrap: wrap; }
 .modes .btn { padding: 10px 14px; font-size: 14px; }
@@ -204,7 +216,7 @@ ${ADSENSE ? `<script async src="https://pagead2.googlesyndication.com/pagead/js/
 <div class="wrap">
 <header class="top"><a class="mark" href="/"><b>+</b>codewrapped</a><a href="/privacy">Privacy</a></header>
 ${body}
-<footer><span>Not affiliated with Anthropic or GitHub.</span><span class="links">${REPO_URL ? `<a href="${esc(REPO_URL)}" target="_blank" rel="noopener">Open source: read the code</a>` : ''}<a href="/privacy">How we handle your data</a></span></footer>
+<footer><span>Not affiliated with Anthropic or GitHub.</span><span class="links">${REPO_URL ? `<a href="${esc(REPO_URL)}" target="_blank" rel="noopener">Open source: read the code</a>` : ''}<a href="/privacy">How we handle your data</a><a href="https://db-ip.com" target="_blank" rel="noopener">IP data by DB-IP</a></span></footer>
 </div>
 </body>
 </html>`;
@@ -307,6 +319,12 @@ function ownerPanel(card) {
     ${card.listed !== false ? 'Your card is on the public <a href="/top">leaderboard</a>.' : 'Your card is not on the public <a href="/top">leaderboard</a>.'}
     <button class="link" type="submit">${card.listed !== false ? 'Take it off' : 'Put it back'}</button>
   </form>
+  <form method="post" action="/api/card/country" class="fine country">
+    <input type="hidden" name="card" value="${esc(card.login)}">
+    <label for="country">Your flag ${flag(card.country)}</label>
+    <select id="country" name="country"><option value="">No flag</option>${COUNTRIES.map((c) => `<option value="${c.code}"${c.code === card.country ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <button class="link" type="submit">Save</button>
+  </form>
   <p class="fine"><a href="/delete?card=${encodeURIComponent(card.login)}">Delete my card</a></p>
 </section>`;
 }
@@ -340,7 +358,7 @@ export function sharePage({ card, pageUrl, image, storyImage, justCounted, remov
 <section class="hero">
   ${justCounted ? `<p class="mono" style="color:var(--add)">Done. This is your card.${removed ? ' Code Wrapped has been removed from your GitHub account.' : ''}</p>` : ''}
   ${added ? '<p class="mono" style="color:var(--add)">Repo added. Your card is updated.</p>' : ''}
-  <h1>${empty ? `No AI co-authored commits found for @${esc(card.handle || card.login)} yet` : `@${esc(card.handle || card.login)} shipped <em>+${fmt(card.additions)}</em> lines with ${esc(headlineTool(card))}`}</h1>
+  <h1>${empty ? `No AI co-authored commits found for @${esc(card.handle || card.login)} yet` : `${flag(card.country)}@${esc(card.handle || card.login)} shipped <em>+${fmt(card.additions)}</em> lines with ${esc(headlineTool(card))}`}</h1>
   <p class="lede">${empty
     ? `We looked for commits in ${card.year} that you authored with an AI tool in a <code>Co-authored-by</code> line.${card.includesPrivate ? '' : ' Only public repos were counted.'}`
     : `${fmt(card.commits)} commits across ${fmt(card.repos)} ${card.repos === 1 ? 'repo' : 'repos'} in ${card.year}, ${fmt(card.deletions)} lines deleted along the way. Counted from ${esc(sourcesText(card))}.`}</p>
@@ -456,6 +474,7 @@ export function privacyPage(contact) {
   <p>For private repos, you install our GitHub App with read-only access to the repositories you choose. It cannot change anything. As soon as the count finishes we uninstall the app from your account and revoke the sign-in, so nothing stays connected. We never keep your access token.</p>
   <p>Your card page is public, so anyone with the link can see it. You can delete it yourself with "Delete my card" on your card page, from the browser you counted with. That removes the card and everything counted for it.${contact ? ` If you can't, email <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will delete it.` : ''}</p>
   <p>Cards appear on the public leaderboard. You can take yours off at any time from your card page.</p>
+  <p>When you count, we look up which country your IP address is in, using a database on our own server, and keep only the country to show a flag on your card and the leaderboard. The IP address itself is not stored. You can change the flag or remove it on your card page.</p>
   <p>We count visits to each page and which site sent the visitor, per day. That count uses no cookies and stores no IP address or anything else that identifies you.</p>
   ${ADSENSE ? '<p>This site shows ads served by Google. Google may use cookies to show ads based on your visits to this and other sites. You can manage this in <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google Ad Settings</a>.</p>' : '<p>This site shows no ads and sets no tracking cookies.</p>'}
   <p>Code Wrapped is not affiliated with Anthropic or GitHub.</p>
@@ -594,7 +613,7 @@ export function leaderboardPage({ cards, year, checked }) {
 </section>
 ${cards.length ? `<table class="tools">
   <thead><tr><th>#</th><th>Developer</th><th>Lines added</th><th>Main tool</th></tr></thead>
-  <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td><a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}${self(c) ? `<br><span class="fine">incl. +${fmt(c.additions - c.verifiedAdditions)} self-counted</span>` : ''}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
+  <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td>${flag(c.country)}<a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}${self(c) ? `<br><span class="fine">incl. +${fmt(c.additions - c.verifiedAdditions)} self-counted</span>` : ''}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
 </table>` : '<p class="fine">Nobody is listed yet. Count your commits to be the first.</p>'}
 <p class="fine">${checked ? 'Ranked by lines read from GitHub and GitLab only. Repos added from a pasted git log are left out, since we can\'t check them.' : 'Includes repos people added from a pasted git log. We can\'t check those, so choose "Checked only" to rank by lines read from GitHub and GitLab.'}</p>
 <div class="actions"><a class="btn primary" href="/private">${GH_ICON} Count my commits</a></div>`;
