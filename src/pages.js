@@ -1,5 +1,5 @@
 // HTML templates. Plain template strings, no build step.
-import { story as buildStory } from './story.js';
+import { story as buildStory, PERSONA_GUIDE } from './story.js';
 import { TOOLS, aiShare, cardTools, headlineTool, shareText, splitText } from './tools.js';
 import { statColumns } from './card.js';
 import { BULK_LINES } from './aggregate.js';
@@ -131,6 +131,17 @@ dl.stats .rank { grid-column: 1 / -1; }
 .story { margin: 48px 0 24px; padding-top: 32px; border-top: 1px solid var(--line); }
 .story .kicker { color: var(--muted); margin: 0; }
 .story h2 { font-size: 44px; margin: 4px 0 0; color: var(--add); line-height: 1.1; }
+.story .persona-head { display: flex; align-items: center; gap: 12px; }
+.story .info { flex: none; width: 26px; height: 26px; margin-top: 6px; border-radius: 50%; border: 1px solid var(--line); background: transparent; color: var(--muted); font: 700 14px var(--mono); cursor: pointer; padding: 0; }
+.story .info:hover, .story .info[aria-expanded="true"] { color: var(--text); border-color: var(--muted); }
+.story .personas { margin: 12px 0 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-size: 15px; }
+.story .personas p { margin: 0 0 12px; color: var(--muted); }
+.story .personas ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.story .personas li { display: flex; flex-direction: column; gap: 2px; }
+.story .personas li > span { color: var(--muted); }
+.story .personas li em { font-style: normal; font: 400 13px var(--mono); }
+.story .personas li.mine b { color: var(--add); }
+.story .personas b span { font: 400 11px var(--mono); color: var(--add-ink); background: var(--add); border-radius: 999px; padding: 1px 7px; margin-left: 6px; vertical-align: 2px; }
 .story .chart { margin: 24px 0; }
 .story .bars { display: flex; align-items: flex-end; gap: 6px; height: 120px; }
 .story .bars div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
@@ -410,8 +421,12 @@ function storySection(card, storyImage) {
   const old = !card.hours && !card.totalMonths;
   return `<section class="story">
   <p class="mono kicker">Your ${card.year} with AI</p>
-  <h2>${esc(st.persona.name)}</h2>
+  <div class="persona-head"><h2>${esc(st.persona.name)}</h2><button type="button" class="info" aria-expanded="false" aria-controls="personas" aria-label="What does this persona mean?" onclick="var p=document.getElementById('personas');p.hidden=!p.hidden;this.setAttribute('aria-expanded',String(!p.hidden))">i</button></div>
   <p class="lede">${esc(st.persona.line)}</p>
+  <div id="personas" class="personas" hidden>
+    <p>Your persona comes from when and how you shipped with AI this year. If you fit several, you get the one you fit most strongly.</p>
+    <ul>${PERSONA_GUIDE.map((p) => `<li${p.id === st.persona.id ? ' class="mine"' : ''}><b>${esc(p.name)}${p.id === st.persona.id ? ' <span>you</span>' : ''}</b><span>${esc(p.meaning)} <em>${esc(p.rule[0].toUpperCase() + p.rule.slice(1))}.</em></span></li>`).join('')}</ul>
+  </div>
   ${curve}${hours}
   ${st.facts.length ? `<dl class="stats facts">${st.facts.map((f) => `<div><dt>${esc(f.value)}</dt><dd>${esc(f.label)}</dd></div>`).join('')}</dl>` : ''}
   ${old ? '<p class="fine">Count again to see your monthly AI share, favourite hour, top model and languages.</p>' : ''}

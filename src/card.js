@@ -193,7 +193,7 @@ export async function renderStory(card, st, siteHost) {
   const avatar = card.avatarUrl ? await avatarData(card.avatarUrl) : null;
   const share = aiShare(card);
   const pick = (id) => st.facts.find((f) => f.id === id);
-  const facts = ['hour', 'model', 'langs', 'day', 'timeline', 'first', 'biggest'].map(pick).filter(Boolean).slice(0, st.curve ? 6 : 8);
+  const facts = ['hour', 'model', 'langs', 'day', 'timeline', 'biggest'].map(pick).filter(Boolean).slice(0, st.curve ? 6 : 8);
   const W = 952;
   const fact = (f) => h('div', { flexDirection: 'column', width: (W - 40) / 2, gap: 6 },
     h('div', { fontSize: f.value.length > 18 ? 34 : 46, fontWeight: 700, lineHeight: 1.1 }, f.value),

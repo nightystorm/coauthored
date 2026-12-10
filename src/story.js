@@ -32,6 +32,20 @@ const PERSONAS = {
   steady: ['The Steady Builder', (c) => `You shipped with AI on ${c.activeDays} ${c.activeDays === 1 ? 'day' : 'days'} this year.`],
 };
 
+// Every persona with a one-line meaning and the rule that earns it, for the
+// "what does this mean" panel on the card page.
+export const PERSONA_GUIDE = [
+  ['owl', 'You do your AI coding late at night.', '30% or more of your AI commits land between 10 pm and 5 am'],
+  ['bird', 'You ship before the day starts.', '25% or more land between 5 and 9 am'],
+  ['weekend', 'Your weekends are for building.', '35% or more land on a Saturday or Sunday'],
+  ['marathon', 'You keep going, day after day.', '10 or more days in a row shipping with AI'],
+  ['demolisher', 'You clean up as much as you build.', 'you delete 6 or more lines for every 10 you add'],
+  ['conductor', 'AI does the typing, you set the direction.', 'AI wrote 90% or more of all your lines'],
+  ['sprinter', 'One huge day stands out in your year.', 'a single day brought 15% or more of your AI lines'],
+  ['hopper', 'You switch between AI tools.', '3 or more AI tools, each in at least 10% of your AI commits'],
+  ['steady', 'You keep shipping, without extremes.', 'when none of the others fit'],
+].map(([id, meaning, rule]) => ({ id, name: PERSONAS[id][0], meaning, rule }));
+
 export function persona(card) {
   const scores = []; // [id, strength, value for the text]
   const h = card.hours;
@@ -107,7 +121,6 @@ export function story(card) {
   }
   const timeline = toolTimeline(card);
   if (timeline) facts.push({ id: 'timeline', value: timeline.map((r) => r.name).join(', then '), label: timeline.map((r) => `${r.name} ${r.when}`).join(', ') });
-  if (card.firstDate) facts.push({ id: 'first', value: dateText(card.firstDate), label: `your first AI commit of ${card.year}` });
   if (card.biggestCommit) facts.push({ id: 'biggest', value: `+${fmt(card.biggestCommit.additions)}`, label: `lines in your biggest AI commit, on ${dateText(card.biggestCommit.date)}${card.biggestCommit.repo ? ` in ${card.biggestCommit.repo}` : ''}` });
   return { persona: persona(card), facts, curve, hours: card.hours && sum(card.hours) >= 5 ? card.hours : null };
 }
