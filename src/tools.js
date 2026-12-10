@@ -42,6 +42,32 @@ export function toolsInMessage(message) {
   return [...found];
 }
 
+// Model named in a co-author line, e.g. "Claude Opus 4.5 <noreply@anthropic.com>",
+// "Kiro (Claude Opus 5.5)" or "aider (openai/gpt-4o)". Only for recognised
+// tools, and only text that looks like a model name (never free text).
+const MODEL_WORD = /\b(opus|sonnet|haiku|claude|gpt|o\d|gemini|glm|kimi|k2|qwen|deepseek|grok|composer|codex|mistral|codestral|devstral|llama|minimax|swe)\b/i;
+export const MODEL_RE = /^[\w .\-:]{2,40}$/;
+export function modelsInMessage(message) {
+  const out = new Map();
+  for (const [, who] of message.matchAll(TRAILER)) {
+    const clean = who.replace(/\s*\([^)]*\)/g, '').trim();
+    if (!TOOLS.some((t) => t.match.test(clean))) continue;
+    const name = who.replace(/<[^>]*>/g, '').trim();
+    const paren = name.match(/\(([^)]+)\)/)?.[1];
+    let m = (paren || name.replace(/\s*\([^)]*\)/g, '')).trim();
+    m = m.split('/').pop().trim(); // "openai/gpt-4o" -> "gpt-4o"
+    if (!/\d/.test(m) || !MODEL_WORD.test(m.replace(/[-_]/g, ' ')) || !MODEL_RE.test(m)) continue;
+    out.set(m.toLowerCase(), m);
+  }
+  return [...out.values()].slice(0, 3);
+}
+
+// Local hour (0-23) of an ISO date that keeps its own time zone offset.
+export function hourOf(isoDate) {
+  const h = Number(String(isoDate).slice(11, 13));
+  return Number.isInteger(h) && h >= 0 && h < 24 && /T\d\d/.test(String(isoDate)) ? h : null;
+}
+
 export const toolById = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 
 // Co-author lines that look like an AI tool or bot but match nothing above.

@@ -1,4 +1,5 @@
 // HTML templates. Plain template strings, no build step.
+import { story as buildStory } from './story.js';
 import { TOOLS, aiShare, cardTools, headlineTool, shareText, splitText } from './tools.js';
 import { statColumns } from './card.js';
 import { BULK_LINES } from './aggregate.js';
@@ -127,6 +128,17 @@ dl.stats div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 dl.stats dt { font-size: 30px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 dl.stats dd { margin: 0; font: 400 14px var(--mono); color: var(--muted); }
 dl.stats .rank { grid-column: 1 / -1; }
+.story { margin: 48px 0 24px; padding-top: 32px; border-top: 1px solid var(--line); }
+.story .kicker { color: var(--muted); margin: 0; }
+.story h2 { font-size: 44px; margin: 4px 0 0; color: var(--add); line-height: 1.1; }
+.story .chart { margin: 24px 0; }
+.story .bars { display: flex; align-items: flex-end; gap: 6px; height: 120px; }
+.story .bars div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+.story .bars i { display: block; width: 100%; background: var(--add); border-radius: 3px 3px 0 0; }
+.story .bars span { font: 400 11px var(--mono); color: var(--muted); height: 14px; }
+.story .bars.hours { gap: 2px; height: 80px; }
+.story dl.facts { margin-top: 24px; }
+.story dl.facts dt { font-size: 24px; overflow-wrap: anywhere; }
 dl.stats .rank dt { color: var(--add); font-size: 40px; }
 .supported { display: flex; flex-direction: column; gap: 12px; }
 .supported ul { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
@@ -245,7 +257,8 @@ export function countingPage({ id, login, year }) {
       if (p.phase === 'branches') { log.textContent = 'Checking unmerged branches: ' + p.done + ' of ' + p.total + ' repos done, ' + (p.found || 0) + ' AI commits so far…'; bar.style.width = (30 + 30 * p.done / Math.max(p.total, 1)) + '%'; }
       if (p.phase === 'card') { log.textContent = 'Drawing your card…'; bar.style.width = '95%'; }
       if (p.phase === 'cleanup') { log.textContent = 'Removing our access from your GitHub…'; bar.style.width = '100%'; }
-      if (p.phase === 'stats') { log.textContent = 'Adding up lines: ' + p.done + ' of ' + p.total + ' commits'; bar.style.width = (30 + 70 * p.done / Math.max(p.total, 1)) + '%'; }
+      if (p.phase === 'stats') { log.textContent = 'Adding up lines: ' + p.done + ' of ' + p.total + ' commits'; bar.style.width = (30 + 60 * p.done / Math.max(p.total, 1)) + '%'; }
+      if (p.phase === 'langs') { log.textContent = 'Finding your languages: ' + p.done + ' of ' + p.total + ' commits'; bar.style.width = (90 + 10 * p.done / Math.max(p.total, 1)) + '%'; }
       setTimeout(tick, 1200);
     }).catch(function () { setTimeout(tick, 2500); });
   }
@@ -300,7 +313,7 @@ export function deletePage(card) {
 </form>`;
 }
 
-export function sharePage({ card, pageUrl, image, justCounted, removed, added, owner }) {
+export function sharePage({ card, pageUrl, image, storyImage, justCounted, removed, added, owner }) {
   const tools = cardTools(card);
   const split = splitText(card);
   const share = shareText(card);
@@ -328,6 +341,7 @@ ${empty || !(stats.length || card.rank) ? '' : `<dl class="stats">
   ${card.rank ? `<div class="rank"><dt>Top ${card.rank}%</dt><dd>more lines than ${100 - card.rank}% of developers on Code Wrapped</dd></div>` : ''}
   ${stats.map(([v, l]) => `<div><dt>${esc(v)}</dt><dd>${esc(l)}</dd></div>`).join('')}
 </dl>`}
+${empty ? '' : storySection(card, storyImage)}
 ${!empty && card.totalCommits ? `<p class="fine">${card.totalAdditions ? `The share counts lines added in AI-tagged commits against all ${fmt(card.totalAdditions)} lines you added in ${card.year}. ` : ''}AI share is counted from <code>Co-authored-by</code> tags. Commits without one count as non-AI, even if AI wrote them: edits made on github.com, commits from sessions with the AI tag turned off, or messages typed by hand.</p>` : ''}
 ${card.bulkCommits ? `<p class="fine">${fmt(card.bulkCommits)} very large ${card.bulkCommits === 1 ? 'commit' : 'commits'} (over ${fmt(BULK_LINES)} lines added, usually lock files or generated code) ${card.bulkCommits === 1 ? 'is' : 'are'} counted as ${card.bulkCommits === 1 ? 'a commit' : 'commits'} but ${card.bulkCommits === 1 ? 'its' : 'their'} lines are left out.</p>` : ''}
 ${empty ? '' : `<table class="tools">
@@ -381,6 +395,28 @@ ${ad('ADSENSE_SLOT_SHARE')}
   }
 })();
 </script>`;
+}
+
+// "Your 2026 with AI": persona, monthly AI share, favourite hour and facts.
+function storySection(card, storyImage) {
+  const st = buildStory(card);
+  if (!st) return '';
+  const M = 'JFMAMJJASOND';
+  const curve = st.curve ? `<div class="chart"><p class="fine">AI's share of your code by month</p><div class="bars">${st.curve.map((v, i) =>
+    `<div title="${v === null ? 'few lines' : v + '%'}"><i style="height:${v === null ? 2 : Math.max(3, v)}%;${v === null ? 'opacity:.3' : ''}"></i><span>${M[i]}</span></div>`).join('')}</div></div>` : '';
+  const max = st.hours ? Math.max(...st.hours, 1) : 1;
+  const hours = st.hours ? `<div class="chart"><p class="fine">AI commits by hour of day (your local time)</p><div class="bars hours">${st.hours.map((v, i) =>
+    `<div title="${String(i).padStart(2, '0')}:00, ${v} ${v === 1 ? 'commit' : 'commits'}"><i style="height:${Math.max(3, Math.round((v / max) * 100))}%"></i><span>${i % 6 === 0 ? String(i).padStart(2, '0') : ''}</span></div>`).join('')}</div></div>` : '';
+  const old = !card.hours && !card.totalMonths;
+  return `<section class="story">
+  <p class="mono kicker">Your ${card.year} with AI</p>
+  <h2>${esc(st.persona.name)}</h2>
+  <p class="lede">${esc(st.persona.line)}</p>
+  ${curve}${hours}
+  ${st.facts.length ? `<dl class="stats facts">${st.facts.map((f) => `<div><dt>${esc(f.value)}</dt><dd>${esc(f.label)}</dd></div>`).join('')}</dl>` : ''}
+  ${old ? '<p class="fine">Count again to see your monthly AI share, favourite hour, top model and languages.</p>' : ''}
+  ${storyImage ? `<div class="share"><a class="btn" href="${esc(storyImage)}" download="codewrapped-${esc(card.login)}-${card.year}-story.png">Download story image</a></div>` : ''}
+</section>`;
 }
 
 export function missingPage(login) {

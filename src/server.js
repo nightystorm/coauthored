@@ -8,7 +8,8 @@ import { aggregate } from './aggregate.js';
 import { cleanRows, cleanLines } from './paste.js';
 import { GITLAB, countGitLab, getGitLabUser, revokeGitLab } from './gitlab.js';
 import { TOOLS } from './tools.js';
-import { renderCard } from './card.js';
+import { renderCard, renderStory } from './card.js';
+import { story as buildStory } from './story.js';
 import { store, topPercent } from './store.js';
 import { rateLimit } from './ratelimit.js';
 import { aiShare, headlineTool, splitText } from './tools.js';
@@ -71,9 +72,9 @@ app.get('/', async (req, res) => {
   res.send(layout({ title: 'Code Wrapped', baseUrl: BASE_URL, body: landingPage({ totals, year: thisYear(), error: req.query.error, detail: req.query.detail, deleted: req.query.deleted === '1' }) }));
 });
 
-// The two files the "Add a repo" page runs in the browser to read a git log.
+// The files the "Add a repo" page runs in the browser to read a git log.
 const srcDir = path.dirname(fileURLToPath(import.meta.url));
-for (const file of ['tools.js', 'paste.js']) {
+for (const file of ['tools.js', 'paste.js', 'langs.js']) {
   app.get(`/js/${file}`, (req, res) => res.type('application/javascript').set('Cache-Control', 'no-cache').sendFile(path.join(srcDir, file)));
 }
 
@@ -112,6 +113,7 @@ app.get('/u/:login', async (req, res) => {
       baseUrl: BASE_URL,
       body: sharePage({
         card, pageUrl, image,
+        storyImage: card.commits ? `${BASE_URL}/card/${card.login}/${year}/story.png?v=${Date.parse(card.updatedAt)}` : null,
         justCounted: req.query.new === '1',
         removed: req.query.removed === '1',
         added: req.query.added === '1',
@@ -173,6 +175,24 @@ app.get('/card/:login/:year.png', async (req, res, next) => {
     if (!saved) return res.sendStatus(404);
     const png = await cardPng(saved);
     // Page links carry ?v=<version>, so that exact URL never changes content.
+    res.type('png').set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=3600').send(png);
+  } catch (e) { next(e); }
+});
+
+// Portrait "story" image (persona, AI curve, facts), drawn on request and
+// kept in memory only; it is cheap to redraw.
+const storyCache = new Map();
+app.get('/card/:login/:year/story.png', async (req, res, next) => {
+  try {
+    const card = await store.get(req.params.login, Number(req.params.year));
+    if (!card || !card.commits) return res.sendStatus(404);
+    const key = `${card.login.toLowerCase()}:${card.year}:${card.updatedAt}`;
+    let png = storyCache.get(key);
+    if (!png) {
+      png = await renderStory(card, buildStory(card), HOST);
+      if (storyCache.size > 100) storyCache.delete(storyCache.keys().next().value);
+      storyCache.set(key, png);
+    }
     res.type('png').set('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'public, max-age=3600').send(png);
   } catch (e) { next(e); }
 });

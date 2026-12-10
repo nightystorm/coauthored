@@ -4,7 +4,9 @@
 //    co-author line is matched against the tool list in tools.js.
 // 2. GraphQL fetches additions/deletions for 100 commits per request.
 import crypto from 'node:crypto';
-import { toolsInMessage, unknownAiTags } from './tools.js';
+import { toolsInMessage, unknownAiTags, modelsInMessage, hourOf } from './tools.js';
+import { addLang } from './langs.js';
+import { BULK_LINES } from './aggregate.js';
 
 const API = 'https://api.github.com';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -125,7 +127,7 @@ async function scanBranches({ token, installationId, login, from, to, found, eve
         }
         for (const c of list) {
           if ((c.parents || []).length > 1) continue; // merge commit
-          if (every && !every.has(c.sha)) every.set(c.sha, c.node_id);
+          if (every && !every.has(c.sha)) every.set(c.sha, { id: c.node_id, date: c.commit.author.date });
           if (isDefault) onDefault.add(c.sha);
           else if (!onDefault.has(c.sha)) elsewhere.add(c.sha);
           if (found.has(c.sha)) continue;
@@ -155,6 +157,8 @@ async function scanBranches({ token, installationId, login, from, to, found, eve
 // Above this many commits a year we only search the AI ones (a full sweep
 // would take too long), and the card shows its share by commits instead.
 const MAX_ALL = 6000;
+// Commits whose file list we read to find languages.
+const MAX_LANG_COMMITS = 250;
 
 export async function countGitHub({ token, login, year, onProgress, installationId }) {
   const from = Date.UTC(year, 0, 1);
@@ -163,12 +167,12 @@ export async function countGitHub({ token, login, year, onProgress, installation
   found.unknown = new Set();
   const allBase = `author:${login} merge:false`;
   const yearTotal = (await gh(token, `/search/commits?q=${encodeURIComponent(`${allBase} author-date:${iso(from)}..${iso(to)}`)}&per_page=1`)).total_count;
-  // every: all of the user's commits this year (sha -> node id), AI or not,
+  // every: all of the user's commits this year (sha -> node id, date), AI or not,
   // so the card can say what share of all lines AI co-wrote.
   const every = yearTotal <= MAX_ALL ? new Map() : null;
   const onItems = (items) => {
     for (const it of items) {
-      every?.set(it.sha, it.node_id);
+      every?.set(it.sha, { id: it.node_id, date: it.commit.author.date });
       const tools = toolsInMessage(it.commit.message);
       if (tools.length) found.set(it.sha, { ...it, tools });
       for (const tag of unknownAiTags(it.commit.message)) found.unknown.add(tag);
@@ -189,7 +193,7 @@ export async function countGitHub({ token, login, year, onProgress, installation
   // Lines added for every commit (or just the AI ones), 100 per request.
   const items = [...found.values()];
   const nodeIds = new Map(items.map((it) => [it.sha, it.node_id]));
-  for (const [sha, id] of every || []) if (id) nodeIds.set(sha, id);
+  for (const [sha, c] of every || []) if (c.id) nodeIds.set(sha, c.id);
   const ids = [...nodeIds.values()];
   const stats = new Map();
   for (let i = 0; i < ids.length; i += 100) {
@@ -202,7 +206,32 @@ export async function countGitHub({ token, login, year, onProgress, installation
   }
 
   const totalCommits = every ? every.size : yearTotal + branchOnly;
-  const lines = every ? [...every.keys()].map((sha) => [sha.slice(0, 12), stats.get(sha)?.additions || 0]) : null;
+  const lines = every ? [...every].map(([sha, c]) => [sha.slice(0, 12), stats.get(sha)?.additions || 0, Number(String(c.date).slice(5, 7)) - 1]) : null;
+
+  // Languages: read the file list of the biggest AI commits (one request
+  // each, so capped). Big commits hold most of the lines, so this is close.
+  const langs = new Map();
+  const byLines = items
+    .map((it) => ({ it, a: stats.get(it.sha)?.additions || 0 }))
+    .filter((x) => x.a > 0 && x.a <= BULK_LINES)
+    .sort((x, y) => y.a - x.a)
+    .slice(0, MAX_LANG_COMMITS);
+  let langDone = 0;
+  const queue = [...byLines];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (queue.length) {
+      const { it } = queue.shift();
+      try {
+        const c = await gh(token, `/repos/${it.repository.full_name}/commits/${it.sha}`);
+        const tally = {};
+        for (const f of c.files || []) addLang(tally, f.filename, f.additions);
+        langs.set(it.sha, tally);
+      } catch {}
+      langDone += 1;
+      onProgress?.({ phase: 'langs', done: langDone, total: byLines.length });
+    }
+  }));
+
 
   const commits = items.map((it) => {
     const s = stats.get(it.sha) || { additions: 0, deletions: 0 };
@@ -212,9 +241,12 @@ export async function countGitHub({ token, login, year, onProgress, installation
       sha: it.sha,
       // The author date keeps the committer's own time zone, so slice the day from it.
       date: String(it.commit.author.date).slice(0, 10),
+      hour: hourOf(it.commit.author.date),
       additions: s.additions,
       deletions: s.deletions,
       tools: it.tools,
+      models: modelsInMessage(it.commit.message),
+      ...(langs.get(it.sha) && Object.keys(langs.get(it.sha)).length ? { langs: langs.get(it.sha) } : {}),
       // Private repo names are never stored, only a one-way fingerprint.
       repoKey: priv ? `gh-${fingerprint(name)}` : `gh:${name}`,
       repo: priv ? null : name,

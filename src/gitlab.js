@@ -2,12 +2,15 @@
 // year, reads this year's commits (with line stats) in each, and keeps the
 // ones they authored. GitLab has no search across projects, so we go project
 // by project.
-import { toolsInMessage, unknownAiTags } from './tools.js';
+import { toolsInMessage, unknownAiTags, modelsInMessage, hourOf } from './tools.js';
+import { addLang } from './langs.js';
+import { BULK_LINES } from './aggregate.js';
 import { fingerprint } from './counter.js';
 
 export const GITLAB = 'https://gitlab.com';
 const MAX_PROJECTS = 300;
 const MAX_PAGES_PER_PROJECT = 100; // 10,000 commits per project per year
+const MAX_LANG_COMMITS = 150; // AI commits whose diff we read for languages
 
 async function gl(token, path) {
   const res = await fetch(`${GITLAB}/api/v4${path}`, { headers: { Authorization: `Bearer ${token}`, 'User-Agent': 'codewrapped-app' } });
@@ -103,13 +106,16 @@ export async function countGitLab({ token, user, year, onProgress }) {
         if ((c.parent_ids || []).length > 1) continue; // merge commit
         if (!emails.has(String(c.author_email || '').toLowerCase()) && !sameName(c.author_name)) continue;
         totalCommits += 1;
-        lines.set(String(c.id).slice(0, 12).toLowerCase(), c.stats?.additions || 0);
+        lines.set(String(c.id).slice(0, 12).toLowerCase(), [c.stats?.additions || 0, Number(String(c.authored_date).slice(5, 7)) - 1]);
         const tools = toolsInMessage(c.message || '');
         for (const t of unknownAiTags(c.message || '')) unknown.add(t);
         if (!tools.length) continue;
         commits.push({
           sha: c.id,
           date: String(c.authored_date).slice(0, 10),
+          hour: hourOf(c.authored_date),
+          models: modelsInMessage(c.message || ''),
+          pid: p.id,
           additions: c.stats?.additions || 0,
           deletions: c.stats?.deletions || 0,
           tools,
@@ -126,8 +132,29 @@ export async function countGitLab({ token, user, year, onProgress }) {
 
   // The same commit can show up on several branches; keep it once.
   const unique = [...new Map(commits.map((c) => [c.sha, c])).values()];
+
+  // Languages from the diffs of the biggest AI commits (one request each).
+  const big = unique.filter((c) => c.additions > 0 && c.additions <= BULK_LINES).sort((a, b) => b.additions - a.additions).slice(0, MAX_LANG_COMMITS);
+  let done = 0;
+  const queue = [...big];
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (queue.length) {
+      const c = queue.shift();
+      try {
+        const r = await gl(token, `/projects/${c.pid}/repository/commits/${c.sha}/diff?per_page=100`);
+        const tally = {};
+        for (const f of r.body || []) {
+          const added = String(f.diff || '').split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).length;
+          addLang(tally, f.new_path || '', added);
+        }
+        if (Object.keys(tally).length) c.langs = tally;
+      } catch {}
+      onProgress?.({ phase: 'langs', done: ++done, total: big.length });
+    }
+  }));
+  for (const c of unique) delete c.pid;
   return {
-    source: { key: 'gitlab', kind: 'gitlab', label: 'GitLab', verified: true, totalCommits: Math.max(lines.size, unique.length), commits: unique, lines: [...lines] },
+    source: { key: 'gitlab', kind: 'gitlab', label: 'GitLab', verified: true, totalCommits: Math.max(lines.size, unique.length), commits: unique, lines: [...lines].map(([sha, [a, m]]) => [sha, a, m]) },
     unknownTags: [...unknown],
   };
 }

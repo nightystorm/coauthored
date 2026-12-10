@@ -2,7 +2,8 @@
 // This file runs in the browser (served as /paste.js), so the pasted text,
 // including file paths, never leaves the user's computer. Only the rows it
 // returns are sent: commit id, date, lines added/deleted and AI tools.
-import { toolsInMessage } from './tools.js';
+import { toolsInMessage, modelsInMessage, hourOf, MODEL_RE } from './tools.js';
+import { addLang, cleanLangs } from './langs.js';
 
 const FORMAT = '--numstat --format="@@@%H|%aI|%(trailers:key=Co-authored-by,valueonly,separator=%x1f)"';
 export const pasteCommand = (year) =>
@@ -44,7 +45,10 @@ export function parsePastedLog(text, year) {
       const [sha, date, trailers = ''] = line.slice(3).split('|');
       if (!/^[0-9a-f]{40}$/i.test(sha) || !date?.startsWith(String(year))) continue;
       const message = trailers.split('\x1f').filter(Boolean).map((t) => `Co-authored-by: ${t}`).join('\n');
-      cur = { sha: sha.toLowerCase(), date: date.slice(0, 10), additions: 0, deletions: 0, tools: toolsInMessage(message), ...(repo >= 0 ? { repo } : {}) };
+      cur = {
+        sha: sha.toLowerCase(), date: date.slice(0, 10), hour: hourOf(date), additions: 0, deletions: 0,
+        tools: toolsInMessage(message), models: modelsInMessage(message), langs: {}, ...(repo >= 0 ? { repo } : {}),
+      };
       if (all.has(cur.sha)) cur = { ...cur, tools: [] }; // second clone: already counted
       else all.set(cur.sha, cur);
       continue;
@@ -52,8 +56,11 @@ export function parsePastedLog(text, year) {
     // numstat: "<added>\t<deleted>\t<path>"; binary files show "-".
     const m = cur && line.match(/^(\d+|-)\t(\d+|-)\t/);
     if (m) {
-      cur.additions += m[1] === '-' ? 0 : Number(m[1]);
+      const add = m[1] === '-' ? 0 : Number(m[1]);
+      cur.additions += add;
       cur.deletions += m[2] === '-' ? 0 : Number(m[2]);
+      // Only the language name is kept; the file path stays in the browser.
+      if (cur.tools.length) addLang(cur.langs, line.slice(m[0].length), add);
     }
   }
   done();
@@ -63,7 +70,7 @@ export function parsePastedLog(text, year) {
   const reposWithAi = new Set(unique.map((c) => c.repo ?? -1)).size;
   // Every commit's lines (AI or not), as [short sha, lines added], so the
   // card can say what share of all lines AI co-wrote.
-  const lines = [...all.values()].map((c) => [c.sha.slice(0, 12), c.additions]);
+  const lines = [...all.values()].map((c) => [c.sha.slice(0, 12), c.additions, Number(c.date.slice(5, 7)) - 1]);
   const totalAdditions = lines.reduce((s, [, a]) => s + a, 0);
   return { totalCommits: all.size, commits: unique, repos: repoNames.length || 1, reposWithAi, lines, totalAdditions };
 }
@@ -83,19 +90,27 @@ export function cleanRows(rows, year, knownTools) {
     const n = (v) => Math.max(0, Math.min(Number(v) || 0, 10_000_000));
     seen.add(sha);
     const repo = Number.isInteger(r.repo) && r.repo >= 0 && r.repo < 1000 ? r.repo : null;
-    out.push({ sha, date, additions: n(r.additions), deletions: n(r.deletions), tools, ...(repo !== null ? { repo } : {}) });
+    const hour = Number.isInteger(r.hour) && r.hour >= 0 && r.hour < 24 ? r.hour : null;
+    const models = (Array.isArray(r.models) ? r.models : []).filter((m) => typeof m === 'string' && MODEL_RE.test(m)).slice(0, 3);
+    const langs = cleanLangs(r.langs);
+    out.push({
+      sha, date, additions: n(r.additions), deletions: n(r.deletions), tools,
+      ...(hour !== null ? { hour } : {}), ...(models.length ? { models } : {}), ...(langs ? { langs } : {}),
+      ...(repo !== null ? { repo } : {}),
+    });
   }
   return out;
 }
 
-// Server side: [short sha, lines added] pairs for every commit.
+// Server side: [short sha, lines added, month 0-11] for every commit.
 export function cleanLines(rows) {
   if (!Array.isArray(rows)) return null;
   const out = new Map();
   for (const r of rows.slice(0, 100000)) {
     const sha = String(Array.isArray(r) ? r[0] : '').toLowerCase();
     if (!/^[0-9a-f]{12}$/.test(sha)) continue;
-    out.set(sha, Math.max(0, Math.min(Number(r[1]) || 0, 10_000_000)));
+    const month = Number.isInteger(r[2]) && r[2] >= 0 && r[2] < 12 ? r[2] : -1;
+    out.set(sha, [Math.max(0, Math.min(Number(r[1]) || 0, 10_000_000)), month]);
   }
-  return out.size ? [...out] : null;
+  return out.size ? [...out].map(([sha, [a, m]]) => [sha, a, m]) : null;
 }

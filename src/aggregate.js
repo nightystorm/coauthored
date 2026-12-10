@@ -30,6 +30,15 @@ export function aggregate(sources) {
   let deletions = 0;
   let verifiedAdditions = 0;
   let bulkCommits = 0;
+  // Story details (cards counted before Dec 2026 lack hours, models, languages).
+  const hours = Array(24).fill(0);
+  let withHour = 0;
+  const weekdays = Array(7).fill(0); // Monday first
+  const toolMonths = Array.from({ length: 12 }, () => new Map());
+  const models = new Map();
+  const langs = new Map();
+  let firstDate = null;
+  let biggest = null;
 
   for (const row of rows.values()) {
     let add = row.additions || 0;
@@ -54,6 +63,19 @@ export function aggregate(sources) {
       t.additions += Math.round(add / ids.length);
       tools.set(id, t);
     }
+    if (Number.isInteger(row.hour)) { hours[row.hour] += 1; withHour += 1; }
+    weekdays[(new Date(`${row.date}T12:00:00Z`).getUTCDay() + 6) % 7] += 1;
+    if (!firstDate || row.date < firstDate) firstDate = row.date;
+    if (add > 0 && (!biggest || add > biggest.additions)) biggest = { date: row.date, additions: add, repo: row.private ? null : row.repo || null };
+    const tm = toolMonths[Number(row.date.slice(5, 7)) - 1];
+    for (const id of ids) tm.set(id, (tm.get(id) || 0) + add / ids.length + 0.001);
+    for (const m of row.models || []) {
+      const k = m.toLowerCase();
+      const e = models.get(k) || { name: m, commits: 0 };
+      e.commits += 1;
+      models.set(k, e);
+    }
+    for (const [lang, n] of Object.entries(row.langs || {})) langs.set(lang, (langs.get(lang) || 0) + n);
     const kind = row.source.kind === 'paste' ? 'self' : row.private ? 'private' : 'public';
     const key = `${kind}:${row.repoKey}`;
     const url = kind === 'public' ? row.repoUrl || `https://github.com/${row.repo}` : null;
@@ -95,14 +117,26 @@ export function aggregate(sources) {
   // counted. Commits found by two sources count once.
   let totalAdditions = null;
   let everyCount = null;
+  let totalMonths = null; // all lines added per month, AI or not
   if (sorted.length && sorted.every((src) => Array.isArray(src.lines))) {
     const every = new Map();
-    for (const src of sorted) for (const [sha, a] of src.lines) if (!every.has(sha)) every.set(sha, a);
-    for (const row of rows.values()) if (!every.has(row.sha.slice(0, 12))) every.set(row.sha.slice(0, 12), row.additions || 0);
+    for (const src of sorted) for (const [sha, a, m] of src.lines) if (!every.has(sha)) every.set(sha, [a, m]);
+    for (const row of rows.values()) {
+      const k = row.sha.slice(0, 12);
+      if (!every.has(k)) every.set(k, [row.additions || 0, Number(row.date.slice(5, 7)) - 1]);
+    }
     totalAdditions = 0;
-    for (const a of every.values()) if (a <= BULK_LINES) totalAdditions += a;
+    const tm = Array(12).fill(0);
+    let dated = true;
+    for (const [a, m] of every.values()) {
+      if (a > BULK_LINES) continue;
+      totalAdditions += a;
+      if (Number.isInteger(m) && m >= 0 && m < 12) tm[m] += a;
+      else dated = false;
+    }
     totalAdditions = Math.max(totalAdditions, additions);
     everyCount = every.size;
+    if (dated) totalMonths = tm.map((v, i) => Math.max(v, months[i]));
   }
 
   // Otherwise each source counted its own AI commits in its total, so remove
@@ -122,6 +156,15 @@ export function aggregate(sources) {
     tools: [...tools.values()].sort((a, b) => b.additions - a.additions || b.commits - a.commits),
     totalCommits,
     totalAdditions,
+    totalMonths,
+    hours: withHour ? hours : null,
+    weekdays,
+    firstDate,
+    biggestCommit: biggest,
+    // Main tool of each month (null when no AI commits that month).
+    toolMonths: toolMonths.map((m) => [...m].sort((a, b) => b[1] - a[1])[0]?.[0] || null),
+    models: [...models.values()].sort((a, b) => b.commits - a.commits).slice(0, 5),
+    langs: [...langs].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, lines]) => ({ name, lines })),
     activeDays: days.size,
     longestStreak,
     busiestDay: best && best[1] > 0 ? { date: best[0], additions: best[1] } : null,
