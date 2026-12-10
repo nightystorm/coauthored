@@ -113,7 +113,8 @@ app.get('/u/:login', async (req, res) => {
       baseUrl: BASE_URL,
       body: sharePage({
         card, pageUrl, image,
-        storyImage: card.commits ? `${BASE_URL}/card/${card.login}/${year}/story.png?v=${Date.parse(card.updatedAt)}` : null,
+        // Cards counted before the story existed have nothing to fill it with.
+        storyImage: card.commits && card.weekdays ? `${BASE_URL}/card/${card.login}/${year}/story.png?v=${Date.parse(card.updatedAt)}` : null,
         justCounted: req.query.new === '1',
         removed: req.query.removed === '1',
         added: req.query.added === '1',
@@ -185,7 +186,7 @@ const storyCache = new Map();
 app.get('/card/:login/:year/story.png', async (req, res, next) => {
   try {
     const card = await store.get(req.params.login, Number(req.params.year));
-    if (!card || !card.commits) return res.sendStatus(404);
+    if (!card || !card.commits || !card.weekdays) return res.sendStatus(404);
     const key = `${card.login.toLowerCase()}:${card.year}:${card.updatedAt}`;
     let png = storyCache.get(key);
     if (!png) {
