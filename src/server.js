@@ -492,7 +492,7 @@ async function rebuildCard(cardId, year, { profile, addEditKeyHash } = {}) {
     selfCounted: sources.some((s) => !s.verified),
     editKeys,
     ...(existing.hidden ? { hidden: true } : {}),
-    ...(existing.listed ? { listed: true } : {}),
+    ...(existing.listed === false ? { listed: false } : {}),
     updatedAt: new Date().toISOString(),
     ...stats,
   };
@@ -597,12 +597,12 @@ app.post('/api/card/delete', express.urlencoded({ extended: false }), async (req
   res.redirect('/?deleted=1');
 });
 
-// Opt in or out of the public leaderboard.
+// Take a card off the public leaderboard, or put it back.
 app.post('/api/card/listed', express.urlencoded({ extended: false }), async (req, res) => {
   const card = await ownedCard(req, thisYear(), wantedCard(req));
   if (!card) return res.redirect('/?error=owner');
   const listed = req.body.listed === '1';
-  await store.put({ ...card, ...(listed ? { listed: true } : { listed: undefined }) });
+  await store.put({ ...card, ...(listed ? { listed: undefined } : { listed: false }) });
   res.redirect(`/u/${encodeURIComponent(card.login)}`);
 });
 

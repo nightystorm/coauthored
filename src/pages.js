@@ -302,9 +302,9 @@ function ownerPanel(card) {
   ${extra.length ? `<ul class="sources">${extra.map((s) => `<li><span><b>${esc(s.label)}</b> <span class="fine">${s.kind === 'paste' ? 'pasted' : s.kind === 'gitlab' ? 'gitlab.com' : esc(s.kind)}, ${fmt(s.commits)} AI ${s.commits === 1 ? 'commit' : 'commits'}</span></span>
     <form method="post" action="/api/sources/remove"><input type="hidden" name="card" value="${esc(card.login)}"><input type="hidden" name="key" value="${esc(s.key)}"><button class="link" type="submit">Remove</button></form></li>`).join('')}</ul>` : ''}
   <form method="post" action="/api/card/listed" class="fine listed">
-    <input type="hidden" name="card" value="${esc(card.login)}"><input type="hidden" name="listed" value="${card.listed ? '0' : '1'}">
-    ${card.listed ? 'Your card is on the <a href="/top">leaderboard</a>.' : 'Your card is not on the public <a href="/top">leaderboard</a>.'}
-    <button class="link" type="submit">${card.listed ? 'Take it off' : 'Put it on'}</button>
+    <input type="hidden" name="card" value="${esc(card.login)}"><input type="hidden" name="listed" value="${card.listed !== false ? '0' : '1'}">
+    ${card.listed !== false ? 'Your card is on the public <a href="/top">leaderboard</a>.' : 'Your card is not on the public <a href="/top">leaderboard</a>.'}
+    <button class="link" type="submit">${card.listed !== false ? 'Take it off' : 'Put it back'}</button>
   </form>
   <p class="fine"><a href="/delete?card=${encodeURIComponent(card.login)}">Delete my card</a></p>
 </section>`;
@@ -454,7 +454,7 @@ export function privacyPage(contact) {
   <p>When you add a repo by pasting a git log, your paste is read in your browser. Only each AI commit's id, date, line counts and tool are sent to us.</p>
   <p>For private repos, you install our GitHub App with read-only access to the repositories you choose. It cannot change anything. As soon as the count finishes we uninstall the app from your account and revoke the sign-in, so nothing stays connected. We never keep your access token.</p>
   <p>Your card page is public, so anyone with the link can see it. You can delete it yourself with "Delete my card" on your card page, from the browser you counted with. That removes the card and everything counted for it.${contact ? ` If you can't, email <a href="mailto:${esc(contact)}">${esc(contact)}</a> and we will delete it.` : ''}</p>
-  <p>Your card is only listed on the public leaderboard if you put it there from your card page, and you can take it off at any time.</p>
+  <p>Cards appear on the public leaderboard. You can take yours off at any time from your card page.</p>
   <p>We count visits to each page and which site sent the visitor, per day. That count uses no cookies and stores no IP address or anything else that identifies you.</p>
   ${ADSENSE ? '<p>This site shows ads served by Google. Google may use cookies to show ads based on your visits to this and other sites. You can manage this in <a href="https://adssettings.google.com" target="_blank" rel="noopener">Google Ad Settings</a>.</p>' : '<p>This site shows no ads and sets no tracking cookies.</p>'}
   <p>Code Wrapped is not affiliated with Anthropic or GitHub.</p>
@@ -580,18 +580,18 @@ $('add').addEventListener('click', async () => {
 </script>`;
 }
 
-// Public leaderboard: only cards whose owner opted in.
+// Public leaderboard: every card except those taken off by their owner.
 export function leaderboardPage({ cards, year }) {
   const v = (c) => c.verifiedAdditions ?? c.additions;
   return `
 <section class="hero">
   <h1>Top AI shippers of ${year}</h1>
-  <p class="lede">Lines shipped with AI tools, checked from GitHub and GitLab. Only people who chose to be listed appear here.</p>
+  <p class="lede">Lines shipped with AI tools, checked from GitHub and GitLab. You can take your card off from your card page.</p>
 </section>
 ${cards.length ? `<table class="tools">
   <thead><tr><th>#</th><th>Developer</th><th>Lines added</th><th>Main tool</th></tr></thead>
   <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td><a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
-</table>` : '<p class="fine">Nobody is listed yet. Count your commits, then put your card on the leaderboard from your card page.</p>'}
+</table>` : '<p class="fine">Nobody is listed yet. Count your commits to be the first.</p>'}
 <p class="fine">Pasted repos are left out of the ranking, since we can't check them.</p>
 <div class="actions"><a class="btn primary" href="/private">${GH_ICON} Count my commits</a></div>`;
 }
@@ -634,7 +634,7 @@ ${done ? `<div class="notice">${esc({ hide: 'Card hidden.', show: 'Card shown ag
 <div class="scroll"><table class="admin">
 <thead><tr><th>Card</th><th>Year</th><th>Lines</th><th>Commits</th><th>From</th><th>Updated</th><th></th></tr></thead>
 <tbody>${cards.map((c) => `<tr class="${c.hidden ? 'hid' : ''}">
-  <td><a href="/u/${esc(c.login)}?year=${c.year}">${esc(c.login)}</a>${c.name ? `<br>${esc(c.name)}` : ''}${c.listed ? '<br>on leaderboard' : ''}${c.hidden ? '<br>hidden' : ''}</td>
+  <td><a href="/u/${esc(c.login)}?year=${c.year}">${esc(c.login)}</a>${c.name ? `<br>${esc(c.name)}` : ''}${c.listed === false ? '<br>off leaderboard' : ''}${c.hidden ? '<br>hidden' : ''}</td>
   <td>${c.year}</td><td>+${fmt(c.additions || 0)}</td><td>${fmt(c.commits || 0)}</td><td>${esc(sourcesText(c))}</td><td>${esc(ago(c.updatedAt))}</td>
   <td>
     <form method="post" action="/admin/card"><input type="hidden" name="login" value="${esc(c.login)}"><input type="hidden" name="year" value="${c.year}"><input type="hidden" name="action" value="${c.hidden ? 'show' : 'hide'}"><button class="link" type="submit">${c.hidden ? 'Show' : 'Hide'}</button></form>

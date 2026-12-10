@@ -77,10 +77,11 @@ if (process.env.DATABASE_URL) {
       const r = await pool.query(`select data, updated_at from cards order by updated_at desc`);
       return r.rows.map((x) => ({ ...x.data, updatedAt: x.data.updatedAt || x.updated_at }));
     },
-    // Opted-in cards for the public leaderboard, most checked lines first.
+    // Every visible card is on the leaderboard unless its owner took it off.
     async leaderboard(year, limit = 50) {
       const r = await pool.query(
-        `select data from cards where year = $1 and ${visible} and coalesce((data->>'listed')::boolean, false)
+        `select data from cards where year = $1 and ${visible} and coalesce((data->>'listed')::boolean, true)
+         and coalesce((data->>'verifiedAdditions')::bigint, (data->>'additions')::bigint) > 0
          order by coalesce((data->>'verifiedAdditions')::bigint, (data->>'additions')::bigint) desc limit $2`,
         [year, limit],
       );
@@ -195,7 +196,7 @@ if (process.env.DATABASE_URL) {
     },
     async leaderboard(year, limit = 50) {
       const v = (c) => c.verifiedAdditions ?? c.additions;
-      return Object.values(load()).filter((c) => c.year === year && !c.hidden && c.listed).sort((a, b) => v(b) - v(a)).slice(0, limit);
+      return Object.values(load()).filter((c) => c.year === year && !c.hidden && c.listed !== false && v(c) > 0).sort((a, b) => v(b) - v(a)).slice(0, limit);
     },
     async addView(p, ref) {
       const k = `${new Date().toISOString().slice(0, 10)}|${p}|${ref}`;
