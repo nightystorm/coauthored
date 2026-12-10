@@ -609,8 +609,9 @@ app.post('/api/card/listed', express.urlencoded({ extended: false }), async (req
 // ---------- leaderboard and compare ----------
 app.get('/top', async (req, res) => {
   const year = Number(req.query.year) || thisYear();
-  const cards = await store.leaderboard(year, 50).catch(() => []);
-  res.send(layout({ title: `Top AI shippers ${year} · Code Wrapped`, baseUrl: BASE_URL, body: leaderboardPage({ cards, year }) }));
+  const checked = req.query.checked === '1';
+  const cards = await store.leaderboard(year, 50, checked).catch(() => []);
+  res.send(layout({ title: `Top AI shippers ${year} · Code Wrapped`, baseUrl: BASE_URL, body: leaderboardPage({ cards, year, checked }) }));
 });
 
 app.get('/vs/:a/:b', async (req, res) => {

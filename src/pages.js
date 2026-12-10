@@ -76,6 +76,7 @@ code, .mono { font-family: var(--mono); font-size: 0.88em; }
 .admin .hid { opacity: .45; }
 .scroll { overflow-x: auto; }
 .listed button.link { color: var(--add); }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 .modes { display: flex; gap: 8px; flex-wrap: wrap; }
 .modes .btn { padding: 10px 14px; font-size: 14px; }
 .modes .btn.on { border-color: var(--add); color: var(--add); }
@@ -581,18 +582,21 @@ $('add').addEventListener('click', async () => {
 }
 
 // Public leaderboard: every card except those taken off by their owner.
-export function leaderboardPage({ cards, year }) {
-  const v = (c) => c.verifiedAdditions ?? c.additions;
+export function leaderboardPage({ cards, year, checked }) {
+  const v = (c) => (checked ? c.verifiedAdditions ?? c.additions : c.additions);
+  const self = (c) => !checked && c.verifiedAdditions != null && c.additions > c.verifiedAdditions;
+  const q = (on) => { const p = []; if (year !== new Date().getUTCFullYear()) p.push(`year=${year}`); if (on) p.push('checked=1'); return p.length ? `/top?${p.join('&')}` : '/top'; };
   return `
 <section class="hero">
   <h1>Top AI shippers of ${year}</h1>
-  <p class="lede">Lines shipped with AI tools, checked from GitHub and GitLab. You can take your card off from your card page.</p>
+  <p class="lede">Lines shipped with AI tools. You can take your card off from your card page.</p>
+  <div class="tabs" role="group" aria-label="Which lines to rank by"><a class="btn${checked ? '' : ' primary'}" href="${q(false)}"${checked ? '' : ' aria-current="page"'}>All lines</a><a class="btn${checked ? ' primary' : ''}" href="${q(true)}"${checked ? ' aria-current="page"' : ''}>Checked only</a></div>
 </section>
 ${cards.length ? `<table class="tools">
   <thead><tr><th>#</th><th>Developer</th><th>Lines added</th><th>Main tool</th></tr></thead>
-  <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td><a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
+  <tbody>${cards.map((c, i) => `<tr><td>${i + 1}</td><td><a href="/u/${esc(c.login)}${year !== new Date().getUTCFullYear() ? `?year=${year}` : ''}">@${esc(c.handle || c.login)}</a></td><td>+${fmt(v(c))}${self(c) ? `<br><span class="fine">incl. +${fmt(c.additions - c.verifiedAdditions)} self-counted</span>` : ''}</td><td>${esc(cardTools(c)[0]?.name || '')}</td></tr>`).join('')}</tbody>
 </table>` : '<p class="fine">Nobody is listed yet. Count your commits to be the first.</p>'}
-<p class="fine">Pasted repos are left out of the ranking, since we can't check them.</p>
+<p class="fine">${checked ? 'Ranked by lines read from GitHub and GitLab only. Repos added from a pasted git log are left out, since we can\'t check them.' : 'Includes repos people added from a pasted git log. We can\'t check those, so choose "Checked only" to rank by lines read from GitHub and GitLab.'}</p>
 <div class="actions"><a class="btn primary" href="/private">${GH_ICON} Count my commits</a></div>`;
 }
 

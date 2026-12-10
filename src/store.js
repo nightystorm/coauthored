@@ -78,11 +78,13 @@ if (process.env.DATABASE_URL) {
       return r.rows.map((x) => ({ ...x.data, updatedAt: x.data.updatedAt || x.updated_at }));
     },
     // Every visible card is on the leaderboard unless its owner took it off.
-    async leaderboard(year, limit = 50) {
+    // checked: rank by lines read from GitHub/GitLab only, leaving out pasted logs.
+    async leaderboard(year, limit = 50, checked = false) {
+      const lines = checked ? `coalesce((data->>'verifiedAdditions')::bigint, (data->>'additions')::bigint)` : `(data->>'additions')::bigint`;
       const r = await pool.query(
         `select data from cards where year = $1 and ${visible} and coalesce((data->>'listed')::boolean, true)
-         and coalesce((data->>'verifiedAdditions')::bigint, (data->>'additions')::bigint) > 0
-         order by coalesce((data->>'verifiedAdditions')::bigint, (data->>'additions')::bigint) desc limit $2`,
+         and ${lines} > 0
+         order by ${lines} desc limit $2`,
         [year, limit],
       );
       return r.rows.map((x) => x.data);
@@ -194,8 +196,8 @@ if (process.env.DATABASE_URL) {
     async listCards() {
       return Object.values(load()).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     },
-    async leaderboard(year, limit = 50) {
-      const v = (c) => c.verifiedAdditions ?? c.additions;
+    async leaderboard(year, limit = 50, checked = false) {
+      const v = (c) => (checked ? c.verifiedAdditions ?? c.additions : c.additions);
       return Object.values(load()).filter((c) => c.year === year && !c.hidden && c.listed !== false && v(c) > 0).sort((a, b) => v(b) - v(a)).slice(0, limit);
     },
     async addView(p, ref) {
